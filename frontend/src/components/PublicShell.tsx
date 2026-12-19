@@ -19,7 +19,7 @@ export default function PublicShell({ children }: { children: ReactNode }) {
           <nav className="ml-auto flex items-center gap-1">
             <NavLink to="/report" className={link}>Report issue</NavLink>
             <NavLink to="/track" className={link}>Track</NavLink>
-            {/* Officials' sign-in is hidden from the public site for now; staff open /login directly. */}
+            <NavLink to="/login" className={link}>Officials</NavLink>
           </nav>
         </div>
       </header>

@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grievance scaling plan</title>
+<meta name="claude:search" content="A simple architecture and scaling plan for a citizen grievance web app, from today to 100,000 daily users. Covers the message queue, Redis, rate limiting, finding bottlenecks and query optimization, with load estimates per user tier and a flood-day scenario. Diagram-led engineering planning page.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#070f26);--ink:light-dark(#0e1530,#e8ecf7);--mute:light-dark(#4a5578,#a9b3cf);--soft:light-dark(#eef1f8,#101c40);--line:light-dark(#b9c2d6,#33456f);--band:light-dark(#0b1f4b,#0d2258);--acc:light-dark(#e0115f,#ff4d8d);--accs:light-dark(#fde6ef,#3d1027)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Red Hat Text',system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:'Red Hat Display',system-ui,sans-serif;line-height:1.1;margin:0}
+h1{font-size:clamp(34px,5vw,50px);max-width:22ch}
+h2{font-size:clamp(26px,3.2vw,34px);max-width:30ch}
+h3{font-size:20px;margin-top:8px}
+p{max-width:70ch;margin:12px 0 0}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.top{background:var(--band);color:#fff;--ink:#fff;--mute:#c1cbe8;--soft:rgba(255,255,255,.07);--line:rgba(255,255,255,.42);--acc:#ff4d8d;--accs:rgba(255,77,141,.22);--bg:var(--band)}
+.top p{font-size:18px;color:#dbe2f5}
+section+section{border-top:1px solid var(--line)}
+.alt{background:var(--soft)}
+figure{margin:24px 0 0}figcaption{color:var(--mute);font-size:15px;margin-top:10px;max-width:75ch}
+.scroll{overflow-x:auto}
+svg{display:block;width:100%;height:auto;font-family:'Red Hat Text',system-ui,sans-serif}
+svg.wide{min-width:820px}
+svg text{fill:var(--ink);font-size:14.5px}
+.t{font:700 18px 'Red Hat Display',sans-serif}
+svg .s{fill:var(--mute);font-size:14px}svg .al{fill:var(--mute);font-size:14px}
+.c{text-anchor:middle}
+.bx{fill:var(--soft);stroke:var(--line);stroke-width:1.3}.alt .bx{fill:var(--bg)}
+.hb{fill:var(--accs);stroke:var(--acc);stroke-width:1.8}
+.ch{fill:var(--bg);stroke:var(--line);stroke-width:1.1}
+.ln{stroke:var(--ink);stroke-width:1.5;fill:none}.dl{stroke:var(--ink);stroke-width:1.4;stroke-dasharray:5 5;fill:none}
+.mk{fill:var(--ink)}
+table{border-collapse:collapse;width:100%;margin-top:20px;font-size:15.5px}
+th{text-align:left;font-weight:700;padding:10px 12px;border-bottom:2px solid var(--ink);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.hot td{background:var(--accs)}
+.note{color:var(--mute);font-size:14.5px;margin-top:10px}
+.bars{margin-top:20px;display:grid;gap:10px;max-width:900px}
+.bar{display:grid;grid-template-columns:150px minmax(0,1fr) 90px;gap:12px;align-items:center;font-size:15px}
+.bar u{display:block;height:30px;border-radius:6px;background:var(--ink);min-width:4px}
+.bar.hot u{background:var(--acc)}.bar b{text-align:right;font-variant-numeric:tabular-nums}
+.tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:24px}
+@media(max-width:860px){.tiers{grid-template-columns:minmax(0,1fr)}}
+.tier{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:20px}
+.tier h3{margin:0}.tier .big{font:700 34px/1 'Red Hat Display',sans-serif;color:var(--acc);margin:6px 0 4px}
+.tier ul{padding-left:20px;margin:12px 0 0}.tier li{margin:6px 0}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:20px;font-size:15px}
+.flow span{padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.flow span.on{border-color:var(--acc);background:var(--accs)}
+.flow i{font-style:normal;color:var(--mute)}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .scroll{display:flex;gap:6px;padding:10px max(5vw,16px);max-width:1240px;margin:0 auto}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-weight:600;font-size:15px;padding:10px 12px;border-radius:8px}
+nav a:hover,nav a:focus-visible{background:var(--soft);outline:2px solid var(--acc);outline-offset:-2px}
+html{scroll-padding-top:72px}
+pre{overflow-x:auto;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:16px;font-size:14px;line-height:1.5;margin:0}
+.alt pre{background:var(--bg)}
+.code{position:relative;margin-top:16px}
+.code button{position:absolute;top:8px;right:8px;font:600 14px 'Red Hat Text',sans-serif;padding:10px 14px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.code button:focus-visible{outline:2px solid var(--acc)}
+.steps{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px;font-size:15px}
+.steps span{padding:10px 14px;border-radius:8px;background:var(--ink);color:var(--bg);font-weight:600}
+.steps i{font-style:normal;color:var(--mute)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:start}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+code{font-size:.92em;overflow-wrap:anywhere}
+footer{color:var(--mute);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:700}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top"><div class="in">
+<h1>One server works today; 10,000+ users need four changes</h1>
+<p>The pink parts are what to add before going live at scale: a rate limiter at the front, Redis for shared counters and a job queue, separate AI workers, and one SLA scheduler. The rest of the code stays as it is.</p>
+<figure>
+<div class="scroll"><svg class="wide" viewBox="0 0 1000 575" role="img" aria-label="Scaled architecture: users load the app from a CDN and send API calls through a rate limiter and load balancer to several FastAPI servers. FastAPI uses Supabase Postgres and photo storage, and puts AI jobs on a Redis queue. AI workers take jobs and call the model API. One SLA scheduler checks deadlines.">
+<defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk"/></marker></defs>
+<rect class="bx" x="380" y="16" width="240" height="64" rx="10"/><text class="t c" x="500" y="44">Citizens + officials</text><text class="s c" x="500" y="66">browser or phone</text>
+<path class="ln" d="M440 80V104H240V128" marker-end="url(#m1)"/><text class="al c" x="330" y="98">loads the page</text>
+<path class="ln" d="M560 80V104H720V128" marker-end="url(#m1)"/><text class="al c" x="650" y="98">/api calls</text>
+<rect class="bx" x="120" y="130" width="240" height="70" rx="10"/><text class="t c" x="240" y="160">CDN</text><text class="s c" x="240" y="184">React files, cached</text>
+<rect class="hb" x="560" y="130" width="320" height="70" rx="10"/><text class="t c" x="720" y="160">Rate limiter + load balancer</text><text class="s c" x="720" y="184">Cloudflare or Nginx · 429 when over</text>
+<path class="ln" d="M680 200V224H550V248" marker-end="url(#m1)"/><text class="al c" x="610" y="218">spreads load</text>
+<path class="dl" d="M840 200V248" marker-end="url(#m1)"/><text class="al" x="848" y="230">counts</text>
+<rect class="bx" x="420" y="250" width="260" height="80" rx="10"/><text class="t c" x="550" y="282">FastAPI × N servers</text><text class="s c" x="550" y="306">same code, no local state</text>
+<rect class="hb" x="760" y="250" width="220" height="80" rx="10"/><text class="t c" x="870" y="282">Redis</text><text class="s c" x="870" y="306">limit counters · job queue</text>
+<path class="ln" d="M680 290H758" marker-end="url(#m1)"/><text class="al c" x="719" y="282">adds job</text>
+<path class="ln" d="M470 330V360H130V388M470 360H370V388" marker-end="url(#m1)"/>
+<path class="ln" d="M370 360V388" marker-end="url(#m1)"/><text class="al c" x="300" y="352">reads, writes</text>
+<rect class="bx" x="20" y="390" width="220" height="80" rx="10"/><text class="t c" x="130" y="422">Supabase Postgres</text><text class="s c" x="130" y="446">pooler · pgvector</text>
+<rect class="bx" x="270" y="390" width="200" height="80" rx="10"/><text class="t c" x="370" y="422">Photo storage</text><text class="s c" x="370" y="446">Cloudinary / Supabase</text>
+<rect class="hb" x="500" y="390" width="190" height="80" rx="10"/><text class="t c" x="595" y="422">SLA scheduler</text><text class="s c" x="595" y="446">one copy, every 15 min</text>
+<rect class="hb" x="720" y="390" width="260" height="80" rx="10"/><text class="t c" x="850" y="422">AI workers × N</text><text class="s c" x="850" y="446">LangGraph agents</text>
+<path class="ln" d="M870 330V388" marker-end="url(#m1)"/><text class="al" x="878" y="366">takes job</text>
+<rect class="bx" x="720" y="500" width="260" height="62" rx="10"/><text class="t c" x="850" y="526">Model API</text><text class="s c" x="850" y="548">Groq · OpenRouter · Ollama</text>
+<path class="ln" d="M850 470V498" marker-end="url(#m1)"/><text class="al" x="858" y="490">prompts</text>
+<path class="dl" d="M720 450H690" /><path class="dl" d="M500 450H240" marker-end="url(#m1)"/><text class="al c" x="370" y="490">workers and scheduler save results to Postgres</text>
+</svg></div>
+<figcaption>Every box can run on its own server, so each part grows on its own. The FastAPI servers keep nothing in memory between requests, so the load balancer can send any request to any of them.</figcaption>
+</figure>
+</div></header>
+
+<nav aria-label="Sections"><div class="scroll">
+<a href="#today">Today</a><a href="#queue">Message queue</a><a href="#redis">Redis</a><a href="#limits">Rate limits</a><a href="#load">Load</a><a href="#bottlenecks">Bottlenecks</a><a href="#queries">Query optimization</a><a href="#spike">Flood day</a><a href="#steps">Server sizes</a>
+</div></nav>
+
+<main>
+<section class="band" id="today"><div class="in">
+<h2>Today, everything runs inside one process</h2>
+<p>That is fine for a pilot with a few hundred users a day. Four parts of it stop working once there is more than one server, or a busy hour.</p>
+<figure>
+<div class="scroll"><svg class="wide" viewBox="0 0 1000 260" role="img" aria-label="Today: users reach a single FastAPI process that holds the API, an in-memory rate limit, the AI pipeline as a background task, Chroma on local disk and the SLA loop; it talks to Supabase, photo storage and the model API.">
+<defs><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk"/></marker></defs>
+<rect class="bx" x="10" y="95" width="160" height="70" rx="10"/><text class="t c" x="90" y="125">Users</text><text class="s c" x="90" y="148">browser</text>
+<path class="ln" d="M170 130H208" marker-end="url(#m2)"/>
+<rect class="bx" x="210" y="16" width="520" height="228" rx="12"/><text class="t" x="230" y="46">One FastAPI process</text>
+<rect class="ch" x="230" y="64" width="235" height="46" rx="8"/><text class="c" x="347" y="92">API routes</text>
+<rect class="hb" x="480" y="64" width="235" height="46" rx="8"/><text class="c" x="597" y="92">rate limit in memory</text>
+<rect class="hb" x="230" y="122" width="235" height="46" rx="8"/><text class="c" x="347" y="150">AI as a background task</text>
+<rect class="hb" x="480" y="122" width="235" height="46" rx="8"/><text class="c" x="597" y="150">Chroma on local disk</text>
+<rect class="hb" x="230" y="180" width="235" height="46" rx="8"/><text class="c" x="347" y="208">SLA loop in every copy</text>
+<rect class="ch" x="480" y="180" width="235" height="46" rx="8"/><text class="c" x="597" y="208">photos pass through API</text>
+<rect class="bx" x="780" y="20" width="210" height="60" rx="10"/><text class="t c" x="885" y="56">Supabase</text>
+<rect class="bx" x="780" y="100" width="210" height="60" rx="10"/><text class="t c" x="885" y="136">Photo storage</text>
+<rect class="bx" x="780" y="180" width="210" height="60" rx="10"/><text class="t c" x="885" y="216">Model API</text>
+<path class="ln" d="M730 50H778" marker-end="url(#m2)"/><path class="ln" d="M730 130H778" marker-end="url(#m2)"/><path class="ln" d="M730 210H778" marker-end="url(#m2)"/>
+</svg></div>
+<figcaption>Pink chips break at scale. The two plain chips keep working.</figcaption>
+</figure>
+<table class="stack">
+<thead><tr><th>Today</th><th>What goes wrong at scale</th><th>Change to</th></tr></thead>
+<tbody>
+<tr><td>Rate limit kept in memory</td><td>Each server counts on its own, so 4 servers allow 4× the limit. A restart forgets everything.</td><td>Counters in Redis, shared by all servers</td></tr>
+<tr><td>AI runs as a FastAPI background task</td><td>A busy hour slows every page, and complaints waiting for AI are lost if the server restarts.</td><td>Redis job queue with separate AI workers and retries</td></tr>
+<tr><td>Chroma files on one server's disk</td><td>Other servers can't see the search index.</td><td>pgvector inside Supabase Postgres</td></tr>
+<tr><td>SLA loop starts in every process</td><td>With 8 processes, deadlines are checked 8 times and people get repeat alerts.</td><td>One scheduler, or a database lock so only one copy runs</td></tr>
+</tbody>
+</table>
+</div></section>
+
+<section class="band alt" id="queue"><div class="in">
+<h2>Message queue: the API saves, workers do the slow work</h2>
+<p>Today the AI pipeline runs inside the API process. With a queue, the API only saves the complaint and pushes its id onto a Redis list; separate workers pull jobs and run the agents. Slow models, a crashed worker or a busy hour no longer touch the citizen's page. A Python queue such as <b>arq</b> fits: it uses only Redis and runs on Windows without Docker.</p>
+<figure>
+<div class="scroll"><svg class="wide" viewBox="0 0 1000 350" role="img" aria-label="Message queue: FastAPI pushes complaint ids to ai-urgent or ai-normal queues; the SLA scheduler and staff actions push alerts to a notify queue. AI workers, a notify worker and an index worker pull jobs and call the model API, an SMS gateway and Postgres. Jobs that fail three times go to a dead-letter queue.">
+<defs><marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk"/></marker></defs>
+<rect class="bx" x="10" y="40" width="170" height="70" rx="10"/><text class="t c" x="95" y="70">FastAPI submit</text><text class="s c" x="95" y="93">saves, then pushes</text>
+<rect class="bx" x="10" y="150" width="170" height="70" rx="10"/><text class="t c" x="95" y="180">SLA scheduler</text><text class="s c" x="95" y="203">every 15 min</text>
+<rect class="bx" x="10" y="260" width="170" height="70" rx="10"/><text class="t c" x="95" y="290">Staff actions</text><text class="s c" x="95" y="313">assign, close</text>
+<rect class="bx" x="250" y="20" width="330" height="320" rx="12"/><text class="t" x="270" y="48">Redis queues</text>
+<rect class="ch" x="270" y="60" width="290" height="44" rx="8"/><text x="285" y="87"><tspan font-weight="700">ai-urgent</tspan> · live wire, sewage</text>
+<rect class="ch" x="270" y="114" width="290" height="44" rx="8"/><text x="285" y="141"><tspan font-weight="700">ai-normal</tspan> · all other complaints</text>
+<rect class="ch" x="270" y="168" width="290" height="44" rx="8"/><text x="285" y="195"><tspan font-weight="700">notify</tspan> · SMS, WhatsApp, email</text>
+<rect class="ch" x="270" y="222" width="290" height="44" rx="8"/><text x="285" y="249"><tspan font-weight="700">index</tspan> · search embeddings</text>
+<rect class="hb" x="270" y="276" width="290" height="44" rx="8"/><text x="285" y="303"><tspan font-weight="700">dead-letter</tspan> · failed 3 times</text>
+<path class="ln" d="M180 75H225V82H268" marker-end="url(#m3)"/><path class="ln" d="M225 82V136H268" marker-end="url(#m3)"/><text class="al c" x="214" y="62">push id</text>
+<path class="ln" d="M180 185H240V190H268" marker-end="url(#m3)"/><path class="ln" d="M180 295H240V190"/><text class="al c" x="212" y="244">alerts</text>
+<rect class="bx" x="650" y="50" width="170" height="80" rx="10"/><text class="t c" x="735" y="82">AI workers × N</text><text class="s c" x="735" y="106">urgent lane first</text>
+<rect class="bx" x="650" y="160" width="170" height="60" rx="10"/><text class="t c" x="735" y="196">Notify worker</text>
+<rect class="bx" x="650" y="240" width="170" height="60" rx="10"/><text class="t c" x="735" y="276">Index worker</text>
+<path class="ln" d="M560 82H610V90H648" marker-end="url(#m3)"/><path class="ln" d="M560 136H610V90"/><text class="al c" x="604" y="72">pull</text>
+<path class="ln" d="M560 190H648" marker-end="url(#m3)"/>
+<path class="ln" d="M560 244H600V270H648" marker-end="url(#m3)"/>
+<path class="ln" d="M820 116H840V298H562" marker-end="url(#m3)"/><text class="al c" x="700" y="328">after 3 tries: 30 s, 2 min, 10 min</text>
+<rect class="bx" x="860" y="50" width="130" height="60" rx="10"/><text class="t c" x="925" y="86">Model API</text>
+<rect class="bx" x="860" y="160" width="130" height="60" rx="10"/><text class="t c" x="925" y="196">SMS gateway</text>
+<rect class="bx" x="860" y="240" width="130" height="60" rx="10"/><text class="t c" x="925" y="276">Postgres</text>
+<path class="ln" d="M820 80H858" marker-end="url(#m3)"/><path class="ln" d="M820 190H858" marker-end="url(#m3)"/><path class="ln" d="M820 270H858" marker-end="url(#m3)"/>
+</svg></div>
+<figcaption>Jobs carry only the complaint id. A worker reloads the photos from storage, which <code>run_pipeline</code> can already do. Re-running a job is safe because each run gets its own id and the report is saved as a new version.</figcaption>
+</figure>
+<ul>
+<li><b>Two AI lanes:</b> a keyword check at submit time sends live wires, sewage and accidents to <code>ai-urgent</code>, which workers always empty first.</li>
+<li><b>Retries, then a person:</b> a job that fails three times moves to <code>dead-letter</code> and the town's lead is asked to review the complaint by hand. Nothing is silently dropped.</li>
+<li><b>Watch two numbers:</b> how many jobs are waiting and how old the oldest one is. If the oldest is over 5 minutes, add a worker.</li>
+</ul>
+</div></section>
+
+<section class="band" id="redis"><div class="in">
+<h2>Redis does four jobs: counters, queue, cache and lock</h2>
+<p>One small Redis is enough up to 100,000 users a day: everything below fits in well under 100 MB. In development without Docker, use a managed Redis such as Upstash or Redis Cloud, or Memurai on Windows.</p>
+<table class="stack">
+<thead><tr><th>Job</th><th>Example key</th><th>Kept for</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>Rate limit</td><td><code>rl:submit:mobile:98xxxxxx10</code></td><td>24 hours</td><td>Sorted set of request times; count the last window</td></tr>
+<tr><td>Track lockout</td><td><code>rl:track:GRV-7K2M9QXA:fail</code></td><td>15 minutes</td><td>Wrong-digit counter; 5 locks the code</td></tr>
+<tr><td>Message queue</td><td><code>arq:queue:ai-urgent</code></td><td>until done</td><td>Waiting jobs, with retries and dead-letter</td></tr>
+<tr><td>Cache</td><td><code>cache:dash:jur:1</code></td><td>60 seconds</td><td>Dashboard numbers for one town</td></tr>
+<tr><td>Cache</td><td><code>cache:track:GRV-7K2M9QXA</code></td><td>3 seconds</td><td>Absorbs the tracking page's polling</td></tr>
+<tr><td>Cache</td><td><code>cache:meta</code></td><td>10 minutes</td><td>Town and department lists</td></tr>
+<tr><td>Lock</td><td><code>lock:sla</code></td><td>15 minutes</td><td><code>SET NX</code>: only one SLA check runs at a time</td></tr>
+</tbody>
+</table>
+<p class="note">Redis is not the source of truth: if it is wiped, counters and caches refill on their own, and complaints waiting for AI are found again by a sweep for <code>ai_status = pending</code> in Postgres.</p>
+</div></section>
+
+<section class="band alt" id="limits"><div class="in">
+<h2>Rate limits: one rule per door</h2>
+<p>Each limit is counted in Redis with a sliding window. A request over the limit gets <code>429 Too Many Requests</code> and a <code>Retry-After</code> time, and the page shows "Too many tries, please wait a few minutes".</p>
+<div class="flow">
+<span>Request</span><i>→</i><span class="on">Edge rule: Cloudflare or Nginx</span><i>→</i><span class="on">FastAPI checks the Redis counter</span><i>→</i><span>Under limit: handled</span><i>or</i><span>Over limit: 429</span>
+</div>
+<table class="stack">
+<thead><tr><th>Door</th><th>Limit</th><th>Counted by</th><th>Why</th></tr></thead>
+<tbody>
+<tr class="hot"><td>File a complaint</td><td>5 a day per mobile; 60 an hour per IP, with a CAPTCHA after 10</td><td>mobile number, IP</td><td>Stops spam floods without blocking a whole village</td></tr>
+<tr class="hot"><td>Track a complaint</td><td>30 a minute per IP; 5 wrong digits lock that code for 15 minutes</td><td>IP, tracking code</td><td>Only 10,000 possible 4-digit endings, so guessing must be slow</td></tr>
+<tr><td>Officials' login</td><td>5 failed tries per 15 minutes</td><td>email, IP</td><td>Stops password guessing</td></tr>
+<tr><td>Staff pages and API</td><td>300 a minute</td><td>user token</td><td>Stops a stuck browser tab or script</td></tr>
+<tr><td>Everything else</td><td>120 a minute</td><td>IP</td><td>General safety net</td></tr>
+<tr><td>Calls to the model</td><td>Fixed number of AI jobs at once; wait and retry on 429</td><td>queue workers</td><td>Stay under the provider's own limit</td></tr>
+</tbody>
+</table>
+<p class="note">Why not "10 an hour per IP" as today: in India, mobile carriers put thousands of phones behind one shared IP address. A strict per-IP limit would block real citizens in the same town, so the main limit is per mobile number and the IP limit is loose. At 100,000 users a day, add an OTP to the mobile number.</p>
+</div></section>
+
+<section class="band" id="load"><div class="in">
+<h2>20,000 users a day is about 17 requests a second</h2>
+<p>That is light work for two small API servers. The real limits are the AI model's speed and the provider's rate limit, which the job queue absorbs.</p>
+<div class="bars" role="img" aria-label="Busiest-hour API requests per second: 0.8 at 1,000 users, 8.3 at 10,000, 16.7 at 20,000 and 83 at 100,000 daily users.">
+<div class="bar"><span>1,000 users</span><i><u style="width:1%"></u></i><b>0.8 /s</b></div>
+<div class="bar"><span>10,000 users</span><i><u style="width:10%"></u></i><b>8.3 /s</b></div>
+<div class="bar hot"><span>20,000 users</span><i><u style="width:20%"></u></i><b>16.7 /s</b></div>
+<div class="bar"><span>100,000 users</span><i><u style="width:100%"></u></i><b>83 /s</b></div>
+</div>
+<div class="scroll">
+<table>
+<thead><tr><th>Daily users</th><th class="n">Complaints a day</th><th class="n">Busiest hour</th><th class="n">API requests a day</th><th class="n">Model calls a day</th><th class="n">New photos a month</th><th class="n">AI workers</th></tr></thead>
+<tbody>
+<tr><td>1,000</td><td class="n">100</td><td class="n">15</td><td class="n">20,000</td><td class="n">500</td><td class="n">1.5 GB</td><td class="n">1</td></tr>
+<tr><td>10,000</td><td class="n">1,000</td><td class="n">150</td><td class="n">200,000</td><td class="n">5,000</td><td class="n">15 GB</td><td class="n">1–2</td></tr>
+<tr class="hot"><td>20,000</td><td class="n">2,000</td><td class="n">300</td><td class="n">400,000</td><td class="n">10,000</td><td class="n">30 GB</td><td class="n">2–3</td></tr>
+<tr><td>100,000</td><td class="n">10,000</td><td class="n">1,500</td><td class="n">2,000,000</td><td class="n">50,000</td><td class="n">150 GB</td><td class="n">10</td></tr>
+</tbody>
+</table>
+</div>
+<p class="note">Estimates, not measurements. Assumes 1 in 10 daily users files a complaint and the rest track or work; the busiest hour carries 15% of the day; about 20 API calls per visit; 5 model calls and about 0.5 MB of photos per complaint; one AI worker finishes about 4 complaints a minute. Load-test with your real model before launch.</p>
+</div></section>
+
+<section class="band alt" id="bottlenecks"><div class="in">
+<h2>Finding bottlenecks: measure first, then fix the biggest</h2>
+<div class="steps"><span>Time every request</span><i>→</i><span>Load-test the real mix</span><i>→</i><span>Read the slowest</span><i>→</i><span>Fix one thing</span><i>→</i><span>Test again</span></div>
+<table class="stack">
+<thead><tr><th>Measure</th><th>How</th><th>Warning sign</th></tr></thead>
+<tbody>
+<tr><td>API speed per route</td><td>A small middleware that logs path, status and milliseconds</td><td>95% of requests slower than 500 ms</td></tr>
+<tr><td>Agent speed</td><td>Already stored: <code>agent_runs.duration_ms</code></td><td>One agent taking most of the time</td></tr>
+<tr><td>Database</td><td>Supabase Query Performance page, then <code>EXPLAIN ANALYZE</code></td><td>"Seq Scan" on a big table</td></tr>
+<tr><td>Queue</td><td>Jobs waiting and age of the oldest</td><td>Oldest job older than 5 minutes</td></tr>
+<tr><td>Load test</td><td>Locust (Python) or k6: 70% tracking, 10% filing, 20% staff pages</td><td>Errors or slowdowns below the target rate</td></tr>
+</tbody>
+</table>
+<h3 style="margin-top:32px">Where this code will hurt first</h3>
+<table class="stack">
+<thead><tr><th>Bottleneck</th><th>Found in</th><th>Fix</th></tr></thead>
+<tbody>
+<tr class="hot"><td>AI model calls: about 5 per complaint, seconds each</td><td><code>ai/agents.py</code></td><td>Message queue with more workers; a faster model for the simple agents</td></tr>
+<tr class="hot"><td>Dashboard reads every complaint into Python and counts there</td><td><code>routers/dashboard.py</code></td><td><code>GROUP BY</code> in SQL plus a 60-second Redis cache</td></tr>
+<tr><td>Duplicate and history search filter latitude and longitude, which have no index</td><td><code>ai/agents.py</code></td><td>Location index (below), or PostGIS for real distance queries</td></tr>
+<tr><td>Complaint list counts all matches and pages with OFFSET</td><td><code>routers/complaints.py</code></td><td>Keyset paging; count once and cache</td></tr>
+<tr><td>Photos are resized inside the API process</td><td><code>routers/public.py</code></td><td>Upload straight to storage; resize in a worker or with Cloudinary</td></tr>
+<tr><td>Tracking page asks again every 3 seconds while AI runs</td><td><code>pages/public/Track.tsx</code></td><td>3-second cache; slow the polling to 5–10 seconds</td></tr>
+<tr><td>Each API worker opens its own database connections</td><td><code>database.py</code></td><td>Supabase transaction pooler (port 6543) and small pools</td></tr>
+</tbody>
+</table>
+</div></section>
+
+<section class="band" id="queries"><div class="in">
+<h2>Query optimization: indexes that match the filters</h2>
+<p>Every table already has single-column indexes. The busy queries filter on two or three columns at once, so they need composite indexes in the same order. <code>CONCURRENTLY</code> builds them without locking the table.</p>
+<div class="code"><button type="button" id="copy-ix">Copy</button>
+<pre id="ix"><code>-- Complaint lists: a lead filters by town and status, newest first
+CREATE INDEX CONCURRENTLY ix_complaints_town_status_new
+  ON complaints (jurisdiction_id, status, created_at DESC);
+-- Department officers: their own department's open complaints
+CREATE INDEX CONCURRENTLY ix_complaints_dept_status_new
+  ON complaints (department_id, status, created_at DESC);
+-- Duplicate and history search: nearby points
+CREATE INDEX CONCURRENTLY ix_complaints_location
+  ON complaints (latitude, longitude);
+-- Officer task list: open tasks by due date
+CREATE INDEX CONCURRENTLY ix_tasks_dept_status_due
+  ON department_tasks (department_id, status, due_at);
+-- SLA check reads only unfinished deadlines
+CREATE INDEX CONCURRENTLY ix_sla_open_due
+  ON sla_records (due_at) WHERE status IN ('on_track', 'at_risk', 'breached');
+-- Unread alerts badge
+CREATE INDEX CONCURRENTLY ix_notifications_user_unread
+  ON notifications (user_id, is_read, id DESC);</code></pre></div>
+
+<div class="two" style="margin-top:28px">
+<div>
+<h3>Count in the database, not in Python</h3>
+<div class="code"><pre><code>-- Today: SELECT every complaint row, count in Python.
+-- Better: one grouped row per combination.
+SELECT status, category, priority, count(*)
+FROM complaints
+WHERE jurisdiction_id = :town
+GROUP BY status, category, priority;</code></pre></div>
+<p>A town can have hundreds of thousands of complaints but at most a few hundred status, category and priority combinations.</p>
+</div>
+<div>
+<h3>Page by position, not by OFFSET</h3>
+<div class="code"><pre><code>-- OFFSET 20000 still reads 20,000 rows first.
+SELECT * FROM complaints
+WHERE jurisdiction_id = :town
+  AND (created_at, id) &lt; (:last_created, :last_id)
+ORDER BY created_at DESC, id DESC
+LIMIT 20;</code></pre></div>
+<p>The page sends back the last row it showed; the index jumps straight there, so page 1,000 is as fast as page 1.</p>
+</div>
+</div>
+<div class="bars" role="img" aria-label="Rows sent from the database for one dashboard load after a year at 20,000 users a day: about 730,000 today versus at most 252 with GROUP BY.">
+<div class="bar"><span>Dashboard today</span><i><u style="width:100%"></u></i><b>730,000</b></div>
+<div class="bar hot"><span>With GROUP BY</span><i><u style="width:0.5%"></u></i><b>≤ 252</b></div>
+</div>
+<p class="note">Rows sent to the API for one dashboard load after a year at 20,000 users a day (2,000 complaints a day). 252 is every combination of 9 statuses, 7 categories and 4 priorities.</p>
+<ul>
+<li><b>Fetch related rows in one go:</b> list pages already use <code>selectinload</code>; keep it for any new relation shown in a list, or each row triggers its own query.</li>
+<li><b>Select only what the page shows:</b> the map needs id, position, priority and status, not descriptions and AI reports.</li>
+<li><b>Archive what nobody reads:</b> agent runs and alerts grow by about 17 rows per complaint; move those older than a year to an archive table.</li>
+</ul>
+</div></section>
+
+<section class="band alt" id="spike"><div class="in">
+<h2>On a flood day, complaints are safe and AI catches up</h2>
+<p>Suppose 20,000 people report in a single hour after a cyclone. Every complaint is still saved and gets its tracking code at once, because saving doesn't wait for AI. The queue then works through the backlog; more workers clear it faster.</p>
+<div class="bars" role="img" aria-label="Time to analyse 20,000 queued complaints: about 42 hours with 2 AI workers, 8 hours with 10, and under 3 hours with 30.">
+<div class="bar"><span>2 AI workers</span><i><u style="width:100%"></u></i><b>~42 h</b></div>
+<div class="bar"><span>10 AI workers</span><i><u style="width:20%"></u></i><b>~8 h</b></div>
+<div class="bar hot"><span>30 AI workers</span><i><u style="width:7%"></u></i><b>~3 h</b></div>
+</div>
+<ul>
+<li><b>Urgent first:</b> a quick keyword check at submit time (live wire, sewage, accident) puts those jobs in a priority lane, so dangerous issues don't wait behind potholes.</li>
+<li><b>Model limits:</b> 30 workers make about 10 model calls a second, which needs a paid plan or your own model server. Check your provider's limit first.</li>
+<li><b>Mass duplicates:</b> on such a day most reports describe the same few places, so the duplicate agent merges many of them and officials see far fewer cases.</li>
+</ul>
+</div></section>
+
+<section class="band" id="steps"><div class="in">
+<h2>What to run at each size</h2>
+<div class="tiers">
+<div class="tier"><h3>Up to 10,000 a day</h3><div class="big">1 server</div>
+<ul>
+<li>4 vCPU, 8 GB; FastAPI with 4 workers behind Nginx</li>
+<li>Redis on the same machine for limits and the queue</li>
+<li>1–2 AI workers, 1 SLA scheduler</li>
+<li>Supabase Pro with the connection pooler</li>
+<li>Photos in Cloudinary or Supabase Storage, never local disk</li>
+</ul></div>
+<div class="tier" style="border-color:var(--acc)"><h3>About 20,000 a day</h3><div class="big">2 API servers</div>
+<ul>
+<li>Load balancer in front; Cloudflare for edge limits</li>
+<li>React files served from a CDN</li>
+<li>2–3 AI workers on their own machine</li>
+<li>pgvector replaces local Chroma</li>
+<li>Dashboard numbers cached for 60 seconds; indexes on status, town and date</li>
+</ul></div>
+<div class="tier"><h3>100,000 a day and more</h3><div class="big">auto-scaling</div>
+<ul>
+<li>API servers and AI workers added automatically on load</li>
+<li>Photos upload straight to storage with signed links</li>
+<li>Read replica for dashboards and reports</li>
+<li>OTP check on the mobile number</li>
+<li>Old agent runs and alerts archived; monitoring and on-call alerts</li>
+</ul></div>
+</div>
+</div></section>
+</main>
+
+<footer class="band"><div class="in">Planning estimates for the grievance prototype in this project, December 2026. Nothing on this page is built yet except the single-server version.</div></footer>
+<script>
+{
+const b=document.getElementById('copy-ix');
+b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById('ix').textContent);b.textContent='Copied'}catch(e){b.textContent='Select and copy'}setTimeout(()=>{b.textContent='Copy'},2000)});
+}
+</script>
+</body>
+</html>

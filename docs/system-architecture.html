@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Initial system architecture</title>
+<meta name="claude:search" content="A simple system architecture for the first version of a citizen grievance app: client, server, database and object storage, with API rate limiting, a BullMQ email queue that tells citizens when their complaint is resolved, and a cleanup queue that removes old photos and task data by unique id. One labelled diagram with three short explanations.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#070f26);--ink:light-dark(#0e1530,#e8ecf7);--mute:light-dark(#4a5578,#a9b3cf);--soft:light-dark(#eef1f8,#101c40);--line:light-dark(#b9c2d6,#33456f);--band:light-dark(#0b1f4b,#0d2258);--acc:light-dark(#e0115f,#ff4d8d);--accs:light-dark(#fde6ef,#3d1027)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Red Hat Text',system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:'Red Hat Display',system-ui,sans-serif;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,4.6vw,48px);max-width:24ch}
+h2{font-size:clamp(24px,3vw,30px)}
+h3{font-size:20px}
+p{max-width:70ch;margin:12px 0 0}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.top{background:var(--band);color:#fff;--ink:#fff;--mute:#c1cbe8;--soft:rgba(255,255,255,.07);--line:rgba(255,255,255,.42);--acc:#ff4d8d;--accs:rgba(255,77,141,.22);--bg:var(--band)}
+.top p{font-size:18px;color:#dbe2f5}
+figure{margin:28px 0 0}figcaption{color:var(--mute);font-size:15px;margin-top:10px;max-width:75ch}
+.scroll{overflow-x:auto}
+svg{display:block;width:100%;height:auto;min-width:820px;font-family:'Red Hat Text',system-ui,sans-serif}
+svg text{fill:var(--ink);font-size:14.5px}
+.t{font:700 18px 'Red Hat Display',sans-serif}
+svg .s{fill:var(--mute);font-size:14px}svg .al{fill:var(--mute);font-size:14px}
+.c{text-anchor:middle}
+.bx{fill:var(--soft);stroke:var(--line);stroke-width:1.3}
+.hb{fill:var(--accs);stroke:var(--acc);stroke-width:1.8}
+.ch{fill:var(--bg);stroke:var(--line);stroke-width:1.1}
+.ln{stroke:var(--ink);stroke-width:1.5;fill:none}.dl{stroke:var(--ink);stroke-width:1.4;stroke-dasharray:5 5;fill:none}
+.mk{fill:var(--ink)}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+@media(max-width:900px){.cards{grid-template-columns:minmax(0,1fr)}}
+.card{border:1px solid var(--line);border-radius:12px;padding:22px;background:var(--bg)}
+.card ol,.card ul{padding-left:20px;margin:12px 0 0}.card li{margin:7px 0}
+.card .warn{margin-top:14px;padding:12px 14px;border-radius:8px;background:var(--accs);font-size:15px}
+code{font-size:.92em;overflow-wrap:anywhere}
+footer{color:var(--mute);font-size:14px}
+</style>
+</head>
+<body>
+
+<header class="band top"><div class="in">
+<h1>Client, server, database, storage, plus one queue for slow work</h1>
+<p>The server only answers requests and saves data. Anything slow or later, such as emailing the citizen when the government fixes their problem or deleting old photos, goes into a BullMQ queue on Redis and runs in order, one job at a time, outside the server.</p>
+<figure>
+<div class="scroll"><svg viewBox="0 0 1000 560" role="img" aria-label="Architecture: the React client calls the FastAPI server through a Redis rate limiter. The server saves data in Postgres and photos in object storage, and adds email and cleanup jobs to BullMQ on Redis. An email worker sends mail through a mail service to the citizen. A cleanup worker deletes old objects by complaint id and removes old task data.">
+<defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk"/></marker></defs>
+
+<rect class="bx" x="20" y="40" width="200" height="84" rx="10"/><text class="t c" x="120" y="72">Client</text><text class="s c" x="120" y="96">React web app</text><text class="s c" x="120" y="114">citizens + officials</text>
+<path class="ln" d="M220 82H288" marker-end="url(#m)"/><text class="al c" x="254" y="74">HTTPS</text>
+
+<rect class="hb" x="290" y="40" width="200" height="84" rx="10"/><text class="t c" x="390" y="72">Rate limiter</text><text class="s c" x="390" y="96">counts in Redis</text><text class="s c" x="390" y="114">over limit → 429</text>
+<path class="ln" d="M490 82H558" marker-end="url(#m)"/><text class="al c" x="524" y="74">allowed</text>
+
+<rect class="bx" x="560" y="40" width="200" height="84" rx="10"/><text class="t c" x="660" y="72">Server</text><text class="s c" x="660" y="96">FastAPI · validates</text><text class="s c" x="660" y="114">saves, adds jobs</text>
+<path class="ln" d="M760 82H798" marker-end="url(#m)"/><text class="al c" x="779" y="74">SQL</text>
+
+<rect class="bx" x="800" y="40" width="180" height="84" rx="10"/><text class="t c" x="890" y="72">Database</text><text class="s c" x="890" y="96">Supabase Postgres</text><text class="s c" x="890" y="114">rows + object ids</text>
+
+<path class="ln" d="M740 124V265H798" marker-end="url(#m)"/><text class="al" x="748" y="200">upload photo</text>
+<rect class="bx" x="800" y="220" width="180" height="96" rx="10"/><text class="t c" x="890" y="252">Object storage</text><text class="s c" x="890" y="276">complaints/{uid}/</text><text class="s c" x="890" y="296">{object id}.jpg</text>
+
+<path class="ln" d="M620 124V218" marker-end="url(#m)"/><text class="al" x="628" y="176">add job</text>
+<rect class="hb" x="290" y="220" width="420" height="110" rx="12"/><text class="t" x="310" y="250">Redis + BullMQ</text>
+<rect class="ch" x="310" y="264" width="180" height="46" rx="8"/><text class="c" x="400" y="284" font-weight="700">email queue</text><text class="s c" x="400" y="302">in order, retried</text>
+<rect class="ch" x="510" y="264" width="180" height="46" rx="8"/><text class="c" x="600" y="284" font-weight="700">cleanup queue</text><text class="s c" x="600" y="302">delayed N days</text>
+<path class="dl" d="M390 124V218"/><text class="al" x="398" y="176">limit counters</text>
+
+<path class="ln" d="M400 330V408" marker-end="url(#m)"/>
+<path class="ln" d="M600 330V408" marker-end="url(#m)"/>
+<rect class="bx" x="300" y="410" width="200" height="84" rx="10"/><text class="t c" x="400" y="442">Email worker</text><text class="s c" x="400" y="466">one job at a time</text><text class="s c" x="400" y="484">limited sends/second</text>
+<rect class="bx" x="520" y="410" width="200" height="84" rx="10"/><text class="t c" x="620" y="442">Cleanup worker</text><text class="s c" x="620" y="466">finds data by uid</text><text class="s c" x="620" y="484">deletes, then marks</text>
+
+<path class="ln" d="M300 452H222" marker-end="url(#m)"/>
+<rect class="bx" x="20" y="410" width="200" height="84" rx="10"/><text class="t c" x="120" y="442">Mail service</text><text class="s c" x="120" y="466">SMTP · SES · Resend</text><text class="s c" x="120" y="484">"your issue is fixed"</text>
+<path class="dl" d="M120 410V126" marker-end="url(#m)"/><text class="al" x="128" y="270">email to citizen</text>
+
+<path class="ln" d="M720 452H890V318" marker-end="url(#m)"/><text class="al c" x="805" y="444">delete by object id</text>
+<path class="ln" d="M720 476H990V82H982" marker-end="url(#m)"/><text class="al c" x="855" y="530">remove old task data, mark photos deleted</text>
+<path class="dl" d="M855 476V514"/>
+</svg></div>
+<figcaption>Solid arrows are requests and jobs; dashed lines are Redis counters, mail reaching the citizen and a label pointer. The two workers can run on the same machine as the server at first and move to their own machine later.</figcaption>
+</figure>
+</div></header>
+
+<main>
+<section class="band"><div class="in">
+<h2>Three flows on top of the basic app</h2>
+<div class="cards" style="margin-top:22px">
+
+<div class="card">
+<h3>API security: rate limiting</h3>
+<p>Every request passes the limiter before the server does any work. Counters live in Redis, so they hold across restarts and across several servers.</p>
+<ul>
+<li><b>File a complaint:</b> 5 a day per mobile, 60 an hour per IP</li>
+<li><b>Track:</b> 30 a minute per IP; 5 wrong digits lock that code for 15 minutes</li>
+<li><b>Officials' login:</b> 5 failed tries per 15 minutes</li>
+<li><b>Staff pages:</b> 300 a minute per user</li>
+<li>Over the limit: <code>429</code> with a "try again in N minutes" time</li>
+</ul>
+</div>
+
+<div class="card">
+<h3>Email when the government fixes it</h3>
+<ol>
+<li>The lead approves closure on the server.</li>
+<li>The server adds one job, <code>email:{uid}:resolved</code>, and answers at once.</li>
+<li>The email worker takes jobs in order and sends through the mail service, a few per second at most.</li>
+<li>A failed send is retried 5 times with growing waits; the job id stops the same email going out twice.</li>
+</ol>
+<div class="warn">Email is optional on the report form today, so citizens who leave it blank can't be mailed. Make it required, or fall back to SMS for them.</div>
+</div>
+
+<div class="card">
+<h3>Automatic cleanup by unique id</h3>
+<ol>
+<li>Each complaint has a unique id; each photo gets its own object id, saved in the database. Storage already uses <code>complaints/{tracking code}/{random id}.jpg</code>.</li>
+<li>On closure, the server adds a delayed job <code>cleanup:{uid}</code> to run after N days.</li>
+<li>The worker deletes every object under that complaint's folder, removes old task data, and marks the photo rows as deleted.</li>
+<li>If the complaint is reopened first, the server removes the job by the same id.</li>
+</ol>
+<div class="warn">Keep the complaint row and its AI summary: duplicate detection, area history and the dashboards read them. Check the government's record-keeping rules before choosing N.</div>
+</div>
+
+</div>
+<p style="margin-top:28px">BullMQ runs on Redis, the same Redis the rate limiter uses. It has an official Python package, so the FastAPI server can add jobs directly; the workers can be written in Python or Node.js.</p>
+</div></section>
+</main>
+
+<footer class="band"><div class="in">Proposed design for the first version of the grievance project, December 2026. Rate limiting, BullMQ and cleanup are not built in the code yet.</div></footer>
+</body>
+</html>

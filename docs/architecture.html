@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grievance system architecture</title>
+<meta name="claude:search" content="An illustrated architecture guide to a multi-agent citizen grievance system. Diagrams follow every request, from a citizen's photo complaint through AI agents, department tasks and closure approval. Includes a system map, sequence diagrams, an agent pipeline, a status lifecycle and a database diagram.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#070f26);--ink:light-dark(#0e1530,#e8ecf7);--mute:light-dark(#4a5578,#a9b3cf);--soft:light-dark(#eef1f8,#101c40);--line:light-dark(#b9c2d6,#33456f);--band:light-dark(#0b1f4b,#0d2258);--acc:light-dark(#e0115f,#ff4d8d);--accs:light-dark(#fde6ef,#3d1027)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Red Hat Text',system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:'Red Hat Display',system-ui,sans-serif;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5vw,52px);max-width:22ch}
+h2{font-size:clamp(26px,3.2vw,34px);max-width:30ch}
+p{max-width:70ch;margin:12px 0 0}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.top{background:var(--band);color:#fff;--ink:#fff;--mute:#c1cbe8;--soft:rgba(255,255,255,.07);--line:rgba(255,255,255,.42);--acc:#ff4d8d;--accs:rgba(255,77,141,.22);--bg:var(--band)}
+.top p{font-size:18px;color:#dbe2f5}
+.figs{display:flex;flex-wrap:wrap;gap:12px 40px;margin-top:28px}
+.figs div{font-size:15px;color:#c1cbe8}.figs b{display:block;font:700 40px/1 'Red Hat Display',sans-serif;color:#fff}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .scroll{display:flex;gap:6px;padding:10px max(5vw,16px);max-width:1240px;margin:0 auto}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-weight:600;font-size:15px;padding:10px 12px;border-radius:8px}
+nav a:hover,nav a:focus-visible{background:var(--soft);outline:2px solid var(--acc);outline-offset:-2px}
+section+section{border-top:1px solid var(--line)}
+.alt{background:var(--soft)}.alt .lb{fill:var(--soft)}
+figure{margin:24px 0 0}figcaption{color:var(--mute);font-size:15px;margin-top:10px;max-width:75ch}
+.scroll{overflow-x:auto}
+svg{display:block;width:100%;height:auto;font-family:'Red Hat Text',system-ui,sans-serif}
+svg.wide{min-width:820px}
+svg text{fill:var(--ink);font-size:14.5px}
+.t{font:700 18px 'Red Hat Display',sans-serif}.t2{font:700 15px 'Red Hat Display',sans-serif}.tl{font-weight:700;font-size:15px}
+svg .s{fill:var(--mute);font-size:14px}svg .sl{font-size:14.5px}svg .al{fill:var(--mute);font-size:14px}svg .bt{font-size:12.5px;font-weight:700}
+.c{text-anchor:middle}
+.bx{fill:var(--soft);stroke:var(--line);stroke-width:1.3}.alt .bx{fill:var(--bg)}
+.hb{fill:var(--accs);stroke:var(--acc);stroke-width:1.8}
+.ch{fill:none;stroke:var(--line);stroke-width:1.1}
+.nt{fill:var(--bg);stroke:var(--line);stroke-width:1.1}
+.lb{fill:var(--bg)}
+.ln{stroke:var(--ink);stroke-width:1.5;fill:none}
+.hl{stroke:var(--acc);stroke-width:2;fill:none}
+.dl{stroke:var(--line);stroke-width:1.2;stroke-dasharray:4 5;fill:none}
+.mk{fill:var(--ink)}.mh{fill:var(--acc)}
+.pin{fill:var(--acc);stroke:var(--bg);stroke-width:2}
+.bd{fill:var(--acc)}.bd+text{fill:#fff}.bd2{fill:none;stroke:var(--line)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:start}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+ul.k{padding-left:20px;margin:16px 0 0;max-width:75ch}ul.k li{margin:6px 0}
+.bars{margin-top:20px;display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:110px minmax(0,1fr) auto;gap:12px;align-items:center;font-size:15px}
+.bar i{display:block}.bar u{display:block;height:30px;border-radius:6px;background:var(--ink);min-width:6px}
+.bar b{font-weight:600}
+.bar.hot u{background:var(--acc)}
+.tl2{display:flex;min-width:640px;margin-top:20px;border-radius:8px;overflow:hidden;font-size:13.5px;font-weight:600}
+.tl2 div{padding:10px 8px;line-height:1.3}
+table{border-collapse:collapse;width:100%;margin-top:20px;font-size:15.5px}
+th{text-align:left;font-weight:700;padding:10px 12px;border-bottom:2px solid var(--ink)}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.fb{display:grid;gap:14px;margin-top:22px}
+.fb div{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fb b{width:120px}
+.fb span{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.fb span.on{border-color:var(--acc);background:var(--accs)}
+.fb em{font-style:normal;color:var(--mute)}
+footer{color:var(--mute);font-size:14px}
+code{font-size:.92em;overflow-wrap:anywhere}
+html{scroll-padding-top:72px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:700}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top">
+<div class="in">
+<h1>From a citizen's photo to a closed complaint</h1>
+<p>Every request in the grievance system, where it goes and what happens at each stop. Citizens report with a photo and their location. AI agents investigate in the background. Officials of each town assign the work and approve the fix.</p>
+<figure>
+<div class="scroll">
+<svg class="wide" viewBox="0 0 1030 545" role="img" aria-label="System map: citizens and officials use the React web app, which calls the FastAPI backend. The backend stores data in Supabase Postgres and photos in storage, and starts the LangGraph agents, which call open-source models and the Chroma vector store.">
+<defs>
+<marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk"/></marker>
+<marker id="h1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mh"/></marker>
+</defs>
+<rect class="bx" x="10" y="70" width="185" height="96" rx="10"/>
+<text class="t c" x="102" y="102">Citizen</text>
+<text class="s c" x="102" y="126">phone or laptop</text>
+<text class="s c" x="102" y="148">photo + GPS, no login</text>
+<text class="al c" x="102" y="192">opens public link</text>
+<rect class="bx" x="10" y="340" width="185" height="96" rx="10"/>
+<text class="t c" x="102" y="372">Officials</text>
+<text class="s c" x="102" y="396">lead · officer · admin</text>
+<text class="s c" x="102" y="418">email + password</text>
+<text class="al c" x="102" y="462">signs in at /login</text>
+<path class="ln" d="M195 118H225V205H253" marker-end="url(#m1)"/>
+<path class="ln" d="M195 388H225V325H253" marker-end="url(#m1)"/>
+
+<rect class="bx" x="255" y="150" width="180" height="230" rx="10"/>
+<text class="t c" x="345" y="184">React web app</text>
+<text class="s c" x="345" y="212">Vite · Tailwind</text>
+<text class="s c" x="345" y="246">/report · /track</text>
+<text class="s c" x="345" y="270">/app staff portal</text>
+<text class="s c" x="345" y="304">Leaflet maps</text>
+<text class="s c" x="345" y="328">Recharts charts</text>
+<text class="s c" x="345" y="352">token in browser</text>
+<path class="ln" d="M435 265H493" marker-end="url(#m1)"/>
+<text class="al c" x="464" y="255">/api</text>
+
+<rect class="bx" x="495" y="20" width="210" height="452" rx="10"/>
+<text class="t c" x="600" y="52">FastAPI backend</text>
+<rect class="ch" x="507" y="70" width="186" height="30" rx="6"/><text class="s c" x="600" y="90">public · report, track</text>
+<rect class="ch" x="507" y="110" width="186" height="30" rx="6"/><text class="s c" x="600" y="130">auth · login, JWT</text>
+<rect class="ch" x="507" y="150" width="186" height="30" rx="6"/><text class="s c" x="600" y="170">complaints · assign</text>
+<rect class="ch" x="507" y="190" width="186" height="30" rx="6"/><text class="s c" x="600" y="210">tasks · officer work</text>
+<rect class="ch" x="507" y="230" width="186" height="30" rx="6"/><text class="s c" x="600" y="250">dashboard · stats</text>
+<rect class="ch" x="507" y="270" width="186" height="30" rx="6"/><text class="s c" x="600" y="290">agents · SLA · alerts</text>
+<rect class="hb" x="507" y="330" width="186" height="32" rx="6"/><text class="c" x="600" y="351">AI pipeline, background</text>
+<rect class="ch" x="507" y="374" width="186" height="30" rx="6"/><text class="s c" x="600" y="394">SLA check every 15 min</text>
+<rect class="ch" x="507" y="414" width="186" height="30" rx="6"/><text class="s c" x="600" y="434">role filter on queries</text>
+
+<rect class="bx" x="775" y="20" width="240" height="86" rx="10"/>
+<text class="t c" x="895" y="50">Supabase Postgres</text>
+<text class="s c" x="895" y="74">12 tables · RLS on</text>
+<text class="s c" x="895" y="94">SQLite when no URL</text>
+<path class="ln" d="M705 63H773" marker-end="url(#m1)"/>
+<text class="al c" x="740" y="55">SQL</text>
+
+<rect class="bx" x="775" y="126" width="240" height="86" rx="10"/>
+<text class="t c" x="895" y="156">Photo storage</text>
+<text class="s c" x="895" y="180">Cloudinary → Supabase</text>
+<text class="s c" x="895" y="200">→ local disk</text>
+<path class="ln" d="M705 169H773" marker-end="url(#m1)"/>
+<text class="al c" x="740" y="161">files</text>
+
+<rect class="hb" x="775" y="232" width="240" height="120" rx="10"/>
+<text class="t c" x="895" y="266">LangGraph agents</text>
+<text class="s c" x="895" y="292">11 agents, 7 stages</text>
+<text class="s c" x="895" y="314">model first,</text>
+<text class="s c" x="895" y="334">rules as fallback</text>
+<path class="hl" d="M693 346H735V292H773" marker-end="url(#h1)"/>
+<text class="al c" x="754" y="284">runs</text>
+
+<rect class="bx" x="775" y="382" width="195" height="70" rx="10"/>
+<text class="t c" x="872" y="410">Open-source models</text>
+<text class="s c" x="872" y="434">Groq · OpenRouter · Ollama</text>
+<path class="ln" d="M872 352V380" marker-end="url(#m1)"/>
+<text class="al" x="880" y="372">prompts</text>
+
+<rect class="bx" x="775" y="472" width="240" height="62" rx="10"/>
+<text class="t c" x="895" y="498">Chroma vector store</text>
+<text class="s c" x="895" y="520">past complaints (RAG)</text>
+<path class="ln" d="M995 352V470" marker-end="url(#m1)"/>
+<text class="al c" transform="translate(988 418) rotate(-90)">search</text>
+</svg>
+</div>
+<figcaption>The whole system on one page. The browser talks only to FastAPI. The agents run inside the backend process after a complaint is saved, and they read and write the same database.</figcaption>
+</figure>
+<div class="figs">
+<div><b>12</b>AI agents</div>
+<div><b>12</b>database tables</div>
+<div><b>5</b>local bodies</div>
+<div><b>30</b>departments</div>
+</div>
+</div>
+</header>
+
+<nav aria-label="Sections"><div class="scroll">
+<a href="#parts">Parts</a><a href="#submit">Submit</a><a href="#agents">AI agents</a><a href="#routing">Routing</a><a href="#track">Track</a><a href="#signin">Sign-in</a><a href="#assign">Assign</a><a href="#work">Officer work</a><a href="#closure">Closure</a><a href="#deadlines">Deadlines</a><a href="#lifecycle">Lifecycle</a><a href="#data">Data</a><a href="#settings">Settings</a>
+</div></nav>
+
+<main>
+<section class="band" id="parts"><div class="in">
+<h2>Eight parts, each with one job</h2>
+<table class="stack">
+<thead><tr><th>Part</th><th>Its job</th><th>Built with</th><th>Lives in</th></tr></thead>
+<tbody>
+<tr><td>React web app</td><td>Citizen form, tracking page, staff portal</td><td>React 19, TypeScript, Tailwind, Leaflet, Recharts</td><td><code>frontend/src</code></td></tr>
+<tr><td>FastAPI backend</td><td>Checks every request, applies roles, writes data</td><td>Python, FastAPI, SQLAlchemy</td><td><code>backend/app/routers</code></td></tr>
+<tr><td>LangGraph agents</td><td>Investigate each complaint in the background</td><td>LangGraph, Pydantic schemas</td><td><code>backend/app/ai</code></td></tr>
+<tr><td>Open-source models</td><td>Read text and photos, answer in JSON</td><td>Any OpenAI-compatible endpoint</td><td><code>ai/llm.py</code></td></tr>
+<tr><td>Chroma</td><td>Finds similar past complaints</td><td>Chroma with built-in embeddings</td><td><code>ai/vectorstore.py</code></td></tr>
+<tr><td>Supabase Postgres</td><td>Holds all 12 tables</td><td>Postgres with RLS, SQLite fallback</td><td><code>models.py</code></td></tr>
+<tr><td>Photo storage</td><td>Keeps photos and PDFs</td><td>Cloudinary, Supabase Storage or disk</td><td><code>services/storage.py</code></td></tr>
+<tr><td>SLA loop</td><td>Checks deadlines every 15 minutes</td><td>Background task in FastAPI</td><td><code>services/sla.py</code></td></tr>
+</tbody>
+</table>
+</div></section>
+
+<section class="band alt" id="submit"><div class="in">
+<h2>A complaint is saved before any AI runs</h2>
+<p>The citizen gets a tracking code within a second or two. The AI investigation starts only after the complaint, its photos and the first update are safely in the database, so a slow or failing model never loses a complaint.</p>
+<figure>
+<div class="scroll"><svg class="wide" id="sq1" role="img" aria-label="Sequence: the browser posts the complaint, FastAPI validates it, saves the complaint and its photos, replies with a tracking code, then starts the AI pipeline in the background."></svg></div>
+<figcaption><code>POST /api/public/complaints</code> in <code>routers/public.py</code>. Every file is read and checked before anything is written.</figcaption>
+</figure>
+<ul class="k">
+<li><b>Refused with a message:</b> more than 10 complaints an hour from one address, a mobile that isn't 10 digits starting 6–9, no photo, more than 5 photos or 3 PDFs, a file that isn't an image or PDF, or impossible coordinates.</li>
+<li><b>Location:</b> the browser's GPS or a pin dropped on the map. With neither, the backend uses the GPS stored inside the photo itself.</li>
+<li><b>Photos</b> are turned into JPEG of at most 1600 px before upload, so every model and every page sees the same picture.</li>
+</ul>
+</div></section>
+
+<section class="band" id="agents"><div class="in">
+<h2>Eleven agents investigate in seven steps</h2>
+<p>A LangGraph graph runs the agents in order, three at a time where they don't depend on each other. Agents marked AI model ask the model for JSON that must match a schema. If the model is missing, slow or wrong, that agent uses its built-in rules instead, and the report says so.</p>
+<figure>
+<div class="scroll"><svg class="wide" id="pipe" viewBox="0 0 1000 440" role="img" aria-label="Agent pipeline: intake, then text, photo and location together, then classify, then duplicates, department and history together, then evaluate, plan and report."></svg></div>
+<figcaption>The graph wired in <code>ai/graph.py</code>. A twelfth agent, SLA monitoring, runs on its own every 15 minutes.</figcaption>
+</figure>
+<figure>
+<div class="scroll"><svg class="wide" id="sq2" role="img" aria-label="Sequence: the background worker marks the complaint as analysing, runs the graph, the agents call the model and Chroma, write agent runs and the investigation case, move the complaint to under review and notify people."></svg></div>
+<figcaption>What one pipeline run reads and writes. If the whole run fails, the complaint goes to Under review anyway and the town's lead is told to check it by hand.</figcaption>
+</figure>
+</div></section>
+
+<section class="band alt" id="routing"><div class="in">
+<h2>The location picks the town, and scores catch duplicates</h2>
+<div class="two">
+<figure>
+<svg viewBox="-60 0 380 495" style="max-width:420px" role="img" aria-label="Map of the five local bodies drawn to scale from their centre points and radii. Pin A falls inside Kakinada. Pin B falls outside Korangi but inside its dashed 2.5 times radius ring.">
+<circle class="bx" cx="96" cy="92" r="31.5"/>
+<circle class="bx" cx="126" cy="117" r="31.5"/>
+<circle class="bx" cx="209" cy="53" r="36"/>
+<circle class="hb" cx="200" cy="181" r="72"/>
+<circle class="bx" cx="185" cy="354" r="45"/>
+<circle class="dl" cx="185" cy="354" r="112"/>
+<text class="t2 c" x="209" y="52">Pithapuram</text><text class="s c" x="209" y="70">PTP</text>
+<text class="t2" x="62" y="70" text-anchor="end">Peddapuram</text><text class="s" x="62" y="88" text-anchor="end">PDP</text>
+<text class="t2" x="94" y="156" text-anchor="end">Samalkot</text><text class="s" x="94" y="174" text-anchor="end">SMK</text>
+<text class="t2 c" x="200" y="214">Kakinada</text><text class="s c" x="200" y="232">KKD · 8 km</text>
+<text class="t2 c" x="185" y="352">Korangi</text><text class="s c" x="185" y="370">KRG · 5 km</text>
+<circle class="pin" cx="206" cy="172" r="8"/><text class="t2" x="219" y="168">A</text>
+<circle class="pin" cx="250" cy="420" r="8"/><text class="t2" x="263" y="425">B</text>
+<line class="ln" x1="-40" y1="470" x2="5" y2="470"/><text class="s" x="-40" y="460">5 km</text>
+<text class="s c" x="185" y="488">dashed: 2.5 × Korangi's radius</text>
+</svg>
+<figcaption>The five local bodies, placed and sized from their seed coordinates. Pin A is inside Kakinada, so it goes there with high confidence. Pin B is outside every circle but within 2.5× Korangi's radius, so it goes to Korangi with lower confidence. A complaint farther out is matched by a town name in its description, or else goes to the state administrator.</figcaption>
+</figure>
+<div>
+<h3>Department</h3>
+<p>The category becomes that town's department code: a Kakinada road problem goes to <code>KKD-RD</code>, a water leak in Korangi to <code>KRG-WS</code>.</p>
+<h3>Duplicate score</h3>
+<p>Every open complaint within 150 m is scored. A score of 75% or more marks a likely duplicate; the model can adjust the score, and the lead makes the final call.</p>
+<div class="bars">
+<div class="bar hot"><span>Nearness</span><i><u style="width:50%"></u></i><b>50%</b></div>
+<div class="bar"><span>Similar text</span><i><u style="width:30%"></u></i><b>30%</b></div>
+<div class="bar"><span>Same category</span><i><u style="width:20%"></u></i><b>20%</b></div>
+</div>
+<h3>History</h3>
+<p>The History agent searches Chroma for similar past complaints in the same town and everywhere, and flags a problem that keeps coming back.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="track"><div class="in">
+<h2>Citizens track with the code and four digits</h2>
+<p>No account is needed. The last four digits of the mobile used to file the complaint act as a light password, so a leaked code alone doesn't reveal anything.</p>
+<figure>
+<div class="scroll"><svg class="wide" id="sq3" role="img" aria-label="Sequence: the browser asks for a complaint by code and phone digits, FastAPI loads it, checks the digits, and returns status, tasks, photos and the timeline."></svg></div>
+<figcaption><code>GET /api/public/complaints/{code}?phone=1234</code>. The answer leaves out the citizen's name and phone. A wrong code or wrong digits get the same "not found" reply.</figcaption>
+</figure>
+</div></section>
+
+<section class="band alt" id="signin"><div class="in">
+<h2>Each official sees only their own slice</h2>
+<p>Officials sign in once and get a token. Every later request carries it, and the backend adds a filter to every database query based on the official's role, town and department.</p>
+<figure>
+<div class="scroll"><svg class="wide" id="sq4" role="img" aria-label="Sequence: the official logs in, the backend checks the password and returns a token; later requests carry the token, and the complaints router filters the query by role."></svg></div>
+<figcaption><code>POST /api/auth/login</code> then any staff request, for example <code>GET /api/complaints</code>. Tokens last 12 hours.</figcaption>
+</figure>
+<figure>
+<div class="scroll"><svg class="wide" viewBox="0 0 1000 300" role="img" aria-label="Role scopes: the state administrator sees every town, the Kakinada lead sees all of Kakinada's six departments, and the Kakinada roads officer sees only KKD-RD work.">
+<rect class="nt" x="6" y="6" width="988" height="288" rx="14"/>
+<text class="t" x="24" y="36">State administrator sees every town</text>
+<rect class="bx" x="24" y="52" width="540" height="228" rx="12" style="stroke:var(--ink)"/>
+<text class="t" x="44" y="84">Kakinada lead sees the whole town</text>
+<rect class="hb" x="44" y="104" width="160" height="64" rx="8"/><text class="t2 c" x="124" y="130">KKD-RD Roads</text><text class="s c" x="124" y="152">officer: own work</text>
+<rect class="nt" x="220" y="104" width="160" height="64" rx="8"/><text class="t2 c" x="300" y="130">KKD-WS</text><text class="s c" x="300" y="152">Water supply</text>
+<rect class="nt" x="396" y="104" width="160" height="64" rx="8"/><text class="t2 c" x="476" y="130">KKD-EL</text><text class="s c" x="476" y="152">Electricity</text>
+<rect class="nt" x="44" y="190" width="160" height="64" rx="8"/><text class="t2 c" x="124" y="216">KKD-SN</text><text class="s c" x="124" y="238">Sanitation</text>
+<rect class="nt" x="220" y="190" width="160" height="64" rx="8"/><text class="t2 c" x="300" y="216">KKD-TP</text><text class="s c" x="300" y="238">Town planning</text>
+<rect class="nt" x="396" y="190" width="160" height="64" rx="8"/><text class="t2 c" x="476" y="216">KKD-PS</text><text class="s c" x="476" y="238">Public services</text>
+<rect class="bx" x="582" y="52" width="196" height="106" rx="12"/><text class="t2 c" x="680" y="96">Korangi</text><text class="s c" x="680" y="120">KRG · own lead</text>
+<rect class="bx" x="792" y="52" width="190" height="106" rx="12"/><text class="t2 c" x="887" y="96">Samalkot</text><text class="s c" x="887" y="120">SMK · own lead</text>
+<rect class="bx" x="582" y="174" width="196" height="106" rx="12"/><text class="t2 c" x="680" y="218">Peddapuram</text><text class="s c" x="680" y="242">PDP · own lead</text>
+<rect class="bx" x="792" y="174" width="190" height="106" rx="12"/><text class="t2 c" x="887" y="218">Pithapuram</text><text class="s c" x="887" y="242">PTP · own lead</text>
+</svg></div>
+<figcaption>Nested scopes. An officer also sees a complaint from another department when one of its tasks was assigned to theirs. Only leads and the administrator can assign, reject, merge or close.</figcaption>
+</figure>
+</div></section>
+
+<section class="band" id="assign"><div class="in">
+<h2>The AI suggests tasks; the lead decides</h2>
+<p>The lead opens the investigation report and the assign form arrives filled in from the planning agent. They can edit, drop or add tasks, set due times and say which task waits for which. Nothing is assigned until they confirm.</p>
+<figure>
+<div class="scroll"><svg class="wide" id="sq5" role="img" aria-label="Sequence: the lead posts tasks, the backend checks the lead's town and the task order, saves tasks, dependencies and deadlines, marks the complaint assigned and notifies officers and the citizen."></svg></div>
+<figcaption><code>POST /api/complaints/{id}/assign</code>. The AI report is marked accepted when every task came from the plan unchanged, and modified otherwise.</figcaption>
+</figure>
+</div></section>
+
+<section class="band alt" id="work"><div class="in">
+<h2>Officers can't skip steps or close without proof</h2>
+<p>A task can't start until the tasks it waits on are done. Finishing a task needs notes and, ideally, an after photo. When the last task is done, the complaint asks the lead for closure by itself.</p>
+<figure>
+<div class="scroll"><svg class="wide" id="sq6" role="img" aria-label="Sequence: the officer starts a task, uploads a completion photo and marks it completed; the backend checks dependencies and notes, records the SLA result, and when all tasks are done creates a pending closure approval and notifies the lead."></svg></div>
+<figcaption><code>PATCH /api/tasks/{id}</code> and <code>POST /api/tasks/{id}/evidence</code> in <code>routers/tasks.py</code>.</figcaption>
+</figure>
+</div></section>
+
+<section class="band" id="closure"><div class="in">
+<h2>Closing needs a lead's approval</h2>
+<p>The lead checks the notes and after photos. Approving closes the complaint and tells the citizen, including anyone whose report was merged into it. Rejecting reopens the finished tasks and tells the officers why.</p>
+<figure>
+<div class="scroll"><svg class="wide" id="sq7" role="img" aria-label="Sequence: the lead approves or rejects closure; approval closes the complaint and notifies citizens, rejection reopens tasks and notifies officers and the citizen."></svg></div>
+<figcaption><code>POST /api/complaints/{id}/closure/decision</code>. The AI never closes anything.</figcaption>
+</figure>
+</div></section>
+
+<section class="band alt" id="deadlines"><div class="in">
+<h2>Deadlines follow priority, and overdue work escalates</h2>
+<p>The report sets a deadline from the priority, and every assigned task gets its own. Every 15 minutes the SLA agent checks them all and notifies people when a deadline turns risky or is missed.</p>
+<div class="bars">
+<div class="bar hot"><span>Critical</span><i><u style="width:7%"></u></i><b>24 hours</b></div>
+<div class="bar"><span>High</span><i><u style="width:21%"></u></i><b>72 hours (3 days)</b></div>
+<div class="bar"><span>Medium</span><i><u style="width:50%"></u></i><b>168 hours (7 days)</b></div>
+<div class="bar"><span>Low</span><i><u style="width:100%"></u></i><b>336 hours (14 days)</b></div>
+</div>
+<div class="scroll">
+<div class="tl2" role="img" aria-label="One deadline window: on track for the first 75 percent, at risk for the last 25 percent, then escalation level 1, 2 and 3 as it runs further overdue.">
+<div style="flex:75;background:var(--bg);border:1px solid var(--line)">On track: first 75% of the time</div>
+<div style="flex:25;background:var(--accs)">At risk: last 25%</div>
+<div style="flex:50;background:color-mix(in srgb,var(--acc) 55%,var(--bg));color:var(--ink)">Overdue, level 1: up to half the window late</div>
+<div style="flex:50;background:color-mix(in srgb,var(--acc) 80%,var(--bg));color:#fff">Level 2: up to a full window late</div>
+<div style="flex:30;background:var(--acc);color:#fff">Level 3</div>
+</div>
+</div>
+<p>Each record ends as met or missed when its task or complaint finishes. A run can also be started from the SLA page.</p>
+</div></section>
+
+<section class="band" id="lifecycle"><div class="in">
+<h2>A complaint moves through seven statuses</h2>
+<figure>
+<div class="scroll"><svg class="wide" viewBox="0 0 1000 300" role="img" aria-label="Status lifecycle: submitted, analyzing, under review, assigned, in progress, pending closure, closed. A rejected closure returns to in progress. A lead can reject a complaint or merge it as a duplicate.">
+<defs>
+<marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk"/></marker>
+</defs>
+<rect class="bx" x="8" y="80" width="128" height="76" rx="10"/><text class="t2 c" x="72" y="104">Submitted</text><text class="s c" x="72" y="126">citizen sends</text><text class="s c" x="72" y="144">photo + location</text>
+<rect class="bx" x="151" y="80" width="128" height="76" rx="10"/><text class="t2 c" x="215" y="104">Analyzing</text><text class="s c" x="215" y="126">AI agents</text><text class="s c" x="215" y="144">investigating</text>
+<rect class="bx" x="294" y="80" width="128" height="76" rx="10"/><text class="t2 c" x="358" y="104">Under review</text><text class="s c" x="358" y="126">report ready,</text><text class="s c" x="358" y="144">lead notified</text>
+<rect class="bx" x="437" y="80" width="128" height="76" rx="10"/><text class="t2 c" x="501" y="104">Assigned</text><text class="s c" x="501" y="126">lead assigned</text><text class="s c" x="501" y="144">dept tasks</text>
+<rect class="bx" x="580" y="80" width="128" height="76" rx="10"/><text class="t2 c" x="644" y="104">In progress</text><text class="s c" x="644" y="126">officer started</text><text class="s c" x="644" y="144">a task</text>
+<rect class="bx" x="723" y="80" width="128" height="76" rx="10"/><text class="t2 c" x="787" y="104">Pending closure</text><text class="s c" x="787" y="126">all tasks done,</text><text class="s c" x="787" y="144">lead to verify</text>
+<rect class="hb" x="866" y="80" width="128" height="76" rx="10"/><text class="t2 c" x="930" y="104">Closed</text><text class="s c" x="930" y="126">lead approved,</text><text class="s c" x="930" y="144">citizen told</text>
+<path class="ln" d="M136 118H149" marker-end="url(#m3)"/>
+<path class="ln" d="M279 118H292" marker-end="url(#m3)"/>
+<path class="ln" d="M422 118H435" marker-end="url(#m3)"/>
+<path class="ln" d="M565 118H578" marker-end="url(#m3)"/>
+<path class="ln" d="M708 118H721" marker-end="url(#m3)"/>
+<path class="ln" d="M851 118H864" marker-end="url(#m3)"/>
+<path class="ln" d="M787 80C787 36 644 36 644 78" marker-end="url(#m3)"/>
+<text class="al c" x="715" y="30">closure rejected: work reopens</text>
+<path class="ln" d="M340 156V190H294V218" marker-end="url(#m3)"/>
+<path class="ln" d="M376 156V190H436V218" marker-end="url(#m3)"/>
+<rect class="nt" x="230" y="220" width="128" height="60" rx="10"/><text class="t2 c" x="294" y="244">Rejected</text><text class="s c" x="294" y="266">reason sent</text>
+<rect class="nt" x="372" y="220" width="128" height="60" rx="10"/><text class="t2 c" x="436" y="244">Duplicate</text><text class="s c" x="436" y="266">merged, linked</text>
+<text class="al" x="520" y="244">A lead can reject or merge any open complaint,</text>
+<text class="al" x="520" y="264">not only one under review.</text>
+</svg></div>
+<figcaption>Statuses are stored in <code>complaints.status</code>. The citizen sees the same steps as a progress bar on the tracking page.</figcaption>
+</figure>
+</div></section>
+
+<section class="band alt" id="data"><div class="in">
+<h2>Twelve tables, all hanging off the complaint</h2>
+<figure>
+<div class="scroll"><svg class="wide" viewBox="0 0 1000 500" role="img" aria-label="Database diagram: jurisdictions have departments, departments have users. Complaints belong to a jurisdiction and department. Investigation cases, evidence, agent runs, SLA records, approvals, notifications and department tasks all point to a complaint; task dependencies link tasks.">
+<path class="ln" d="M400 50H450M650 50H700M390 200V80M560 200V80M230 150L380 240M230 240H380M230 330L380 240M770 150L620 240M770 240H620M770 330L620 240M500 280V330M500 390V430"/>
+<rect class="bx" x="200" y="20" width="200" height="60" rx="8"/><text class="t2 c" x="300" y="44">jurisdictions</text><text class="s c" x="300" y="66">code, centre, radius</text>
+<rect class="bx" x="450" y="20" width="200" height="60" rx="8"/><text class="t2 c" x="550" y="44">departments</text><text class="s c" x="550" y="66">jurisdiction_id, code</text>
+<rect class="bx" x="700" y="20" width="200" height="60" rx="8"/><text class="t2 c" x="800" y="44">users</text><text class="s c" x="800" y="66">role, department_id</text>
+<rect class="hb" x="380" y="200" width="240" height="80" rx="10"/><text class="t c" x="500" y="230">complaints</text><text class="s c" x="500" y="252">jurisdiction_id, department_id</text><text class="s c" x="500" y="270">status, priority, GPS</text>
+<rect class="bx" x="20" y="120" width="210" height="60" rx="8"/><text class="t2 c" x="125" y="144">investigation_cases</text><text class="s c" x="125" y="166">AI report and plan</text>
+<rect class="bx" x="20" y="210" width="210" height="60" rx="8"/><text class="t2 c" x="125" y="234">evidence</text><text class="s c" x="125" y="256">photos, PDFs, URLs</text>
+<rect class="bx" x="20" y="300" width="210" height="60" rx="8"/><text class="t2 c" x="125" y="324">agent_runs</text><text class="s c" x="125" y="346">one row per agent run</text>
+<rect class="bx" x="770" y="120" width="210" height="60" rx="8"/><text class="t2 c" x="875" y="144">sla_records</text><text class="s c" x="875" y="166">deadline, escalation</text>
+<rect class="bx" x="770" y="210" width="210" height="60" rx="8"/><text class="t2 c" x="875" y="234">approvals</text><text class="s c" x="875" y="256">closure decisions</text>
+<rect class="bx" x="770" y="300" width="210" height="60" rx="8"/><text class="t2 c" x="875" y="324">notifications</text><text class="s c" x="875" y="346">citizen + staff updates</text>
+<rect class="bx" x="380" y="330" width="240" height="60" rx="8"/><text class="t2 c" x="500" y="354">department_tasks</text><text class="s c" x="500" y="376">department_id, due_at</text>
+<rect class="bx" x="380" y="430" width="240" height="60" rx="8"/><text class="t2 c" x="500" y="454">task_dependencies</text><text class="s c" x="500" y="476">task waits on task</text>
+<text class="al c" x="305" y="232">complaint_id</text>
+<text class="al c" x="695" y="232">complaint_id</text>
+</svg></div>
+<figcaption>Lines are foreign keys. AI output lives in <code>investigation_cases</code> and <code>agent_runs</code>; official decisions live in <code>department_tasks</code> and <code>approvals</code>, so the two are never mixed. Each SLA record also points to its task when it has one.</figcaption>
+</figure>
+</div></section>
+
+<section class="band" id="settings"><div class="in">
+<h2>Missing keys never stop the system</h2>
+<p>Each outside service has a fallback, chosen at start-up from <code>backend/.env</code>. Today none of the keys are filled in, so the app runs on the right-hand choices.</p>
+<div class="fb">
+<div><b>Database</b><span class="on">DATABASE_URL set → Supabase Postgres</span><em>else</em><span>SQLite file in backend/data</span></div>
+<div><b>AI agents</b><span class="on">LLM_* keys set → open-source model</span><em>else, or on error</em><span>built-in rules, marked Rule-based</span></div>
+<div><b>Photo analysis</b><span class="on">VISION_MODEL set → model looks at the photo</span><em>else</em><span>photo kept for officials only</span></div>
+<div><b>Storage</b><span class="on">Cloudinary keys</span><em>else</em><span>Supabase Storage keys</span><em>else</em><span>local disk, served at /uploads</span></div>
+<div><b>Embeddings</b><span class="on">EMBEDDING_* set → remote embeddings</span><em>else</em><span>built-in local embeddings</span></div>
+</div>
+</div></section>
+</main>
+
+<footer class="band"><div class="in">Drawn from the project's code in <code>backend/app</code> and <code>frontend/src</code>, December 2026.</div></footer>
+
+<script>
+{
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const mk=(id,cls)=>`<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="${cls}"/></marker>`;
+
+function seq(id,lanes,steps){
+  const svg=document.getElementById(id);
+  const W=1000,n=lanes.length,g=W/n,X=i=>g*i+g/2,top=66,st=50,H=top+steps.length*st+16;
+  let o=`<defs>${mk('m'+id,'mk')}${mk('h'+id,'mh')}</defs>`;
+  lanes.forEach((l,i)=>{
+    o+=`<line class="dl" x1="${X(i)}" y1="50" x2="${X(i)}" y2="${H-6}"/><rect class="bx" x="${X(i)-g/2+6}" y="8" width="${g-12}" height="40" rx="8"/><text class="tl c" x="${X(i)}" y="33">${esc(l)}</text>`;
+  });
+  steps.forEach(([a,b,t,k],j)=>{
+    const y=top+j*st+24,hot=k==='hot',w=t.length*7.4+24;
+    if(a===b){
+      const x=Math.max(6,Math.min(W-6-w,X(a)-w/2));
+      o+=`<rect class="${hot?'hb':'nt'}" x="${x}" y="${y-17}" width="${w}" height="30" rx="7"/><text class="sl c" x="${x+w/2}" y="${y+3}">${esc(t)}</text>`;
+    }else{
+      const x1=X(a),x2=X(b),d=x2>x1?1:-1,cx=Math.max(w/2+4,Math.min(W-w/2-4,(x1+x2)/2));
+      o+=`<line class="${hot?'hl':'ln'}" x1="${x1}" y1="${y+9}" x2="${x2-d*2}" y2="${y+9}" marker-end="url(#${hot?'h':'m'}${id})"/><rect class="lb" x="${cx-w/2+8}" y="${y-15}" width="${w-16}" height="20"/><text class="sl c" x="${cx}" y="${y}">${esc(t)}</text>`;
+    }
+  });
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  svg.innerHTML=o;
+}
+
+seq('sq1',['Citizen browser','FastAPI public','Photo storage','Supabase Postgres','Background worker'],[
+  [0,0,'Takes photo · browser reads GPS'],
+  [0,1,'POST /api/public/complaints (photos, lat/lng, name, mobile)'],
+  [1,1,'Rate limit 10/hour · check mobile, files, coordinates'],
+  [1,1,'Read photo GPS (EXIF) · resize to JPEG ≤ 1600 px'],
+  [1,3,'INSERT complaint · status submitted · code GRV-…'],
+  [1,2,'Upload each photo and PDF'],
+  [1,3,'INSERT evidence + first update · COMMIT'],
+  [1,0,'201 · tracking code','hot'],
+  [1,4,'Start run_pipeline(complaint, photos)']
+]);
+seq('sq2',['Background worker','LangGraph agents','Model endpoint','Chroma','Supabase Postgres'],[
+  [0,4,'ai_status processing · status analyzing'],
+  [0,1,'Run graph with complaint + photos'],
+  [1,2,'Text and photo prompts → JSON answers'],
+  [1,3,'Find similar past complaints'],
+  [1,4,'INSERT one agent_runs row per agent'],
+  [1,4,'Save investigation case · category, priority, town, dept'],
+  [1,4,'Set deadline · status under_review · notify','hot'],
+  [1,3,'Add this complaint for future searches']
+]);
+seq('sq3',['Citizen browser','FastAPI public','Supabase Postgres'],[
+  [0,1,'GET /api/public/complaints/GRV-…?phone=1234'],
+  [1,2,'SELECT complaint by tracking code'],
+  [1,1,'Last 4 digits match the filing mobile? Else 404'],
+  [1,2,'Load tasks, photos and citizen updates'],
+  [1,0,'Status, stages, tasks, photos, timeline','hot'],
+  [0,0,'Asks again every 3 s while AI is still working']
+]);
+seq('sq4',['Official browser','FastAPI auth','FastAPI complaints','Supabase Postgres'],[
+  [0,1,'POST /api/auth/login (email, password)'],
+  [1,3,'SELECT user by email'],
+  [1,1,'bcrypt check · sign token (HS256, 12 h)'],
+  [1,0,'Token + role, town, department'],
+  [0,0,'Keeps token in the browser'],
+  [0,2,'GET /api/complaints · Authorization: Bearer token'],
+  [2,2,'Verify token · add filter for role'],
+  [2,3,'SELECT … WHERE town / department'],
+  [2,0,'Only complaints this role may see','hot']
+]);
+seq('sq5',['Jurisdiction lead','FastAPI complaints','Supabase Postgres','Department officers','Citizen updates'],[
+  [0,0,'Reads AI report · edits the planned tasks'],
+  [0,1,'POST /api/complaints/{id}/assign (tasks, depends_on)'],
+  [1,1,'Lead of this town? Each task waits only on earlier ones?'],
+  [1,2,'INSERT tasks, dependencies, SLA records'],
+  [1,2,'Status assigned · AI report accepted or modified'],
+  [1,3,'New task(s) notification'],
+  [1,4,'Work assigned to the named departments'],
+  [1,0,'200 · updated complaint','hot']
+]);
+seq('sq6',['Department officer','FastAPI tasks','Photo storage','Supabase Postgres','Jurisdiction lead'],[
+  [0,1,'PATCH /api/tasks/{id} · status in_progress'],
+  [1,3,'Earlier tasks finished? Else 409 waiting'],
+  [1,3,'started_at · complaint in_progress'],
+  [0,1,'POST /api/tasks/{id}/evidence (after photo)'],
+  [1,2,'Upload completion photo'],
+  [0,1,'PATCH · status completed + notes (no notes: 422)'],
+  [1,3,'SLA record met or missed'],
+  [1,3,'Last task done → approval pending · pending_closure'],
+  [1,4,'Closure approval needed','hot']
+]);
+seq('sq7',['Jurisdiction lead','FastAPI complaints','Supabase Postgres','Officers and citizen'],[
+  [0,1,'POST /closure/decision · approved'],
+  [1,2,'Approval approved · status closed · closed_at'],
+  [1,3,'Resolved and closed · merged reports told too','hot'],
+  [0,1,'Or · rejected with notes'],
+  [1,2,'Completed tasks reopened · status in_progress'],
+  [1,3,'Officers: closure rejected · citizen: work reopened']
+]);
+
+const P=[[0,1,'Intake','checks inputs',0],[1,0,'Text','reads words',1],[1,1,'Photo','vision model',1],[1,2,'Location','GPS → town',0],[2,1,'Classify','kind, urgency',1],[3,0,'Duplicates','geo + text',1],[3,1,'Department','picks code',0],[3,2,'History','Chroma search',1],[4,1,'Evaluate','risk, cost',1],[5,1,'Plan','task steps',1],[6,1,'Report','save, notify',0]];
+const X=c=>12+c*143,Y=r=>40+r*110;
+let p=`<defs>${mk('mp','mk')}</defs>`;
+p+=`<text class="al c" x="214" y="26">run together</text><text class="al c" x="500" y="26">run together</text>`;
+const E=[];
+[86,196,306].forEach(y=>{E.push(`M130 196H142V${y}H153`,`M273 ${y}H285V196H296`,`M416 196H428V${y}H439`,`M559 ${y}H571V196H582`)});
+E.push('M702 196H725','M845 196H868');
+p+=E.map(d=>`<path class="ln" d="${d}" marker-end="url(#mp)"/>`).join('');
+p+=P.map(([c,r,n,s,ai])=>{const x=X(c),y=Y(r);return `<rect class="${ai?'hb':'bx'}" x="${x}" y="${y}" width="118" height="92" rx="10"/><text class="t c" x="${x+59}" y="${y+30}">${n}</text><text class="s c" x="${x+59}" y="${y+53}">${s}</text><rect class="${ai?'bd':'bd2'}" x="${x+19}" y="${y+64}" width="80" height="20" rx="10"/><text class="bt c" x="${x+59}" y="${y+78}">${ai?'AI model':'rules'}</text>`}).join('');
+p+=`<rect class="bx" x="12" y="378" width="976" height="44" rx="10"/><text class="c" x="500" y="405">Every agent saves a row in agent_runs: input, JSON output, model, time taken</text>`;
+document.getElementById('pipe').innerHTML=p;
+}
+</script>
+</body>
+</html>

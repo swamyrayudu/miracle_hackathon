@@ -11,7 +11,7 @@ import {
 import AssignModal from './AssignModal'
 import TaskRow from './TaskRow'
 import { api, errorMessage } from '../../lib/api'
-import { CATEGORY_LABELS, dueLabel, fmtDate, humanize, inr, timeAgo } from '../../lib/format'
+import { CATEGORY_LABELS, ROUTING_LABELS, dueLabel, fmtDate, humanize, inr, timeAgo } from '../../lib/format'
 import type { AgentRun, ComplaintDetail as Detail } from '../../lib/types'
 import { useApi } from '../../lib/useApi'
 
@@ -77,15 +77,17 @@ export default function ComplaintDetail() {
           <span className="font-mono">{c.tracking_code}</span> · filed {fmtDate(c.created_at)} · {c.jurisdiction?.name ?? 'No jurisdiction'}
           <button className="text-slate-400 hover:text-slate-600" title="Copy code" onClick={() => navigator.clipboard?.writeText(c.tracking_code)}><Copy className="h-3.5 w-3.5" /></button>
         </span>}
-        actions={c.can_manage && open ? (
+        actions={(c.can_manage || c.can_assign) && open ? (
           <>
-            {pendingClosure && <button className="btn-success" onClick={() => setModal('closure')}><ShieldCheck className="h-4 w-4" /> Review closure</button>}
-            {['under_review', 'assigned', 'in_progress', 'submitted', 'analyzing'].includes(c.status) && (
-              <button className="btn-primary" onClick={() => setModal('assign')}><ClipboardList className="h-4 w-4" /> {c.tasks.length ? 'Add tasks' : 'Assign to departments'}</button>
+            {c.can_manage && pendingClosure && <button className="btn-success" onClick={() => setModal('closure')}><ShieldCheck className="h-4 w-4" /> Review closure</button>}
+            {c.can_assign && ['under_review', 'assigned', 'in_progress', 'submitted', 'analyzing'].includes(c.status) && (
+              <button className="btn-primary" onClick={() => setModal('assign')}><ClipboardList className="h-4 w-4" /> {c.tasks.length ? 'Add tasks' : c.can_manage ? 'Assign to departments' : 'Plan tasks'}</button>
             )}
-            <button className="btn-secondary" onClick={() => setModal('edit')}>Edit</button>
-            <button className="btn-secondary" onClick={() => setModal('duplicate')}><GitMerge className="h-4 w-4" /> Duplicate</button>
-            <button className="btn-secondary text-red-600" onClick={() => setModal('reject')}><XCircle className="h-4 w-4" /> Reject</button>
+            {c.can_manage && <>
+              <button className="btn-secondary" onClick={() => setModal('edit')}>Edit</button>
+              <button className="btn-secondary" onClick={() => setModal('duplicate')}><GitMerge className="h-4 w-4" /> Duplicate</button>
+              <button className="btn-secondary text-red-600" onClick={() => setModal('reject')}><XCircle className="h-4 w-4" /> Reject</button>
+            </>}
           </>
         ) : undefined}
       />
@@ -93,6 +95,9 @@ export default function ComplaintDetail() {
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge status={c.status} /><CategoryBadge category={c.category} /><PriorityBadge priority={c.priority} />
         {c.department && <Badge className="bg-white text-slate-700 ring-slate-200"><Building2 className="h-3 w-3" />{c.department.name} <span className="font-mono">({c.department.code})</span></Badge>}
+        {c.office && <Badge className="bg-white text-slate-700 ring-slate-200"><MapPin className="h-3 w-3" />{c.office.name}</Badge>}
+        {c.routing_status === 'manual_review' && <Badge className="bg-amber-50 text-amber-800 ring-amber-200">{ROUTING_LABELS.manual_review}</Badge>}
+        {c.routing_status === 'admin' && <Badge className="bg-slate-50 text-slate-600 ring-slate-200">{ROUTING_LABELS.admin}</Badge>}
         {open && c.sla_due_at && <Badge className={due.overdue ? 'bg-red-50 text-red-700 ring-red-200' : 'bg-white text-slate-600 ring-slate-200'}>{due.text}</Badge>}
         {c.duplicate_count > 0 && <Badge className="bg-blue-50 text-blue-700 ring-blue-200">+{c.duplicate_count} linked reports</Badge>}
       </div>
@@ -153,6 +158,10 @@ export default function ComplaintDetail() {
                 </ReportBlock>
                 <ReportBlock icon={<MapPin className="h-4 w-4" />} title="Location & routing">
                   <p>{routing.jurisdiction_name ? <>Routed to <b>{routing.jurisdiction_name}</b> ({humanize(routing.method ?? '')}{routing.distance_km != null ? `, ${routing.distance_km} km from centre` : ''})</> : routing.note}</p>
+                  {c.location_info && Object.keys(c.location_info).length > 0 && (
+                    <p className="mt-1"><b>Location:</b> {['ward', 'village', 'municipality', 'mandal', 'district'].filter((k) => c.location_info?.[k]).map((k) => `${humanize(k)} ${c.location_info![k]}`).join(' · ')}</p>
+                  )}
+                  {c.office && <p className="mt-1"><b>Responsible office:</b> {c.office.name} (complaint is inside its official service area)</p>}
                   <p className="mt-1">{report.department?.rationale}</p>
                   {report.department?.supporting_departments?.length > 0 && <p className="mt-1"><b>Supporting:</b> {report.department.supporting_departments.map((d: { code: string }) => d.code).join(', ')}</p>}
                   {intake.issues?.length > 0 && <ul className="mt-1 list-disc pl-5 text-amber-700">{intake.issues.map((i: string) => <li key={i}>{i}</li>)}</ul>}
@@ -209,7 +218,7 @@ export default function ComplaintDetail() {
           <Section title="Department tasks (official)" icon={<ClipboardList className="h-4 w-4 text-blue-600" />}>
             {c.tasks.length ? (
               <div className="space-y-3">{c.tasks.map((t) => <TaskRow key={t.id} task={t} allTasks={c.tasks} onChanged={() => reload(true)} />)}</div>
-            ) : <p className="text-sm text-slate-500">No tasks assigned yet.{c.can_manage && open && ' Use “Assign to departments” to create tasks from the AI plan.'}</p>}
+            ) : <p className="text-sm text-slate-500">No tasks assigned yet.{c.can_assign && open && ` Use “${c.can_manage ? 'Assign to departments' : 'Plan tasks'}” to create tasks from the AI plan.`}</p>}
           </Section>
 
           {/* -------- Agent timeline -------- */}

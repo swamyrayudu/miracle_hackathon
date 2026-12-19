@@ -17,6 +17,7 @@ from sqlalchemy import select
 from ..config import get_settings
 from ..database import SessionLocal
 from ..models import CATEGORIES, CATEGORY_LABELS, AgentRun, Complaint, Department, Jurisdiction
+from ..services import routing as R
 from ..services.geo import bounding_box, haversine_m, reverse_geocode, valid_coords
 from . import heuristics as H
 from . import vectorstore
@@ -25,7 +26,7 @@ from .llm import LLMError, chat_json
 log = logging.getLogger(__name__)
 settings = get_settings()
 
-Category = Literal["roads", "water", "electricity", "sanitation", "construction", "public_services"]
+Category = Literal["roads", "water", "electricity", "sanitation", "drainage", "construction", "public_services"]
 Level = Literal["low", "medium", "high", "critical"]
 CLOSED_STATES = ("closed", "rejected", "duplicate")
 PRIORITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
@@ -39,13 +40,13 @@ AGENT_CATALOG = [
     {"key": "vision", "name": "Evidence (Photo) Analysis Agent", "uses_llm": True,
      "description": "Looks at the uploaded photos with an open-source vision model: what the scene shows (road, water leak, garbage, street light ...), visible hazards and severity, and whether the photo is a genuine civic issue."},
     {"key": "routing", "name": "Location & Jurisdiction Agent", "uses_llm": False,
-     "description": "Maps the complaint's coordinates to the responsible local body (e.g. Kakinada, Korangi) so it reaches that jurisdiction's portal."},
+     "description": "Checks the official boundaries to find the district, municipality / corporation, mandal and ward or village where the complaint is, and the responsible local body."},
     {"key": "classification", "name": "Classification & Priority Agent", "uses_llm": True,
-     "description": "Combines text and photo findings to decide the category (Roads, Water, Electricity, Sanitation, Construction, Public Services) and recommend a priority."},
+     "description": "Combines text and photo findings to decide the category (Roads, Water, Electricity, Sanitation, Drainage, Construction, Other) and recommend a priority."},
     {"key": "duplicates", "name": "Duplicate Detection Agent", "uses_llm": True,
      "description": "Finds open complaints about the same physical issue using distance, category and semantic similarity, so repeated reports are merged instead of handled twice."},
     {"key": "department", "name": "Department Identification Agent", "uses_llm": False,
-     "description": "Identifies the responsible sub-department (with its department code) inside the jurisdiction, plus supporting departments."},
+     "description": "Finds the office whose official service-area boundary contains the complaint location (never just the nearest office) and routes the complaint to that office's department. Unclear cases go to the state administrator."},
     {"key": "history", "name": "Historical Retrieval Agent (RAG)", "uses_llm": True,
      "description": "Retrieves the area's complaint history and similar past cases from the vector store, flags recurring problems and how they were resolved before."},
     {"key": "evaluation", "name": "Evaluation Agent", "uses_llm": True,
@@ -229,7 +230,7 @@ def vision_agent(state: dict) -> tuple[dict, str, str]:
             "You are the Evidence Analysis Agent of a municipal grievance system in India. Analyse citizen photos of "
             "public infrastructure problems. Be factual: describe only what is visible. Categories: roads (potholes, "
             "broken roads), water (leaks, broken pipes, no supply, dirty water), electricity (street lights, poles, "
-            "wires, transformers), sanitation (garbage, drains, sewage), construction (illegal/unsafe buildings, debris, "
+            "wires, transformers), sanitation (garbage, dirty streets, dead animals), drainage (blocked or overflowing drains, sewage, open manholes, waterlogging), construction (illegal/unsafe buildings, debris, "
             "encroachment), public_services (parks, stray animals, fallen trees, public toilets).",
             f"Citizen note: {(c.get('description') or 'none')[:500]}\nAnalyse the attached photo(s) and return the JSON.",
             images=images, vision=True,
@@ -245,38 +246,44 @@ def vision_agent(state: dict) -> tuple[dict, str, str]:
 # =========================================================================== 4. routing
 @agent("routing")
 def routing_agent(state: dict) -> tuple[dict, str, str]:
+    """Official boundaries first; the old town-centre radius only for bodies whose boundary is not drawn yet."""
     loc = (state.get("intake") or {}).get("location")
     text = _text(state).lower()
     with SessionLocal() as db:
         jurisdictions = list(db.scalars(select(Jurisdiction).where(Jurisdiction.is_active.is_(True))))
         chosen, method, distance_km, confidence = None, "unresolved", None, 0.0
-        ranked = []
+        location_info: dict = {}
         if loc:
-            ranked = sorted(((haversine_m(loc["lat"], loc["lng"], j.center_lat, j.center_lng) / 1000, j) for j in jurisdictions), key=lambda x: x[0])
-            inside = [(d, j) for d, j in ranked if d <= j.radius_km]
-            if inside:
-                distance_km, chosen = inside[0]
-                method, confidence = "gps_within_boundary", 0.95 if loc["source"] == "gps" else 0.85
-            elif ranked and ranked[0][0] <= ranked[0][1].radius_km * 2.5:
-                distance_km, chosen = ranked[0]
-                method, confidence = "nearest_jurisdiction", 0.6
-        if chosen is None:
+            location_info = R.locate(db, loc["lat"], loc["lng"])
+            if location_info.get("jurisdiction_id"):
+                chosen = db.get(Jurisdiction, location_info["jurisdiction_id"])
+                method, confidence = "official_boundary", 0.97 if loc["source"] == "gps" else 0.88
+            else:
+                ranked = sorted(((haversine_m(loc["lat"], loc["lng"], j.center_lat, j.center_lng) / 1000, j)
+                                 for j in jurisdictions if j.boundary is None and j.center_lat is not None and j.center_lng is not None),
+                                key=lambda x: x[0])
+                inside = [(d, j) for d, j in ranked if d <= j.radius_km]
+                if inside:
+                    distance_km, chosen = inside[0]
+                    method, confidence = "within_town_radius", 0.9 if loc["source"] == "gps" else 0.8
+        elif text:
             for j in jurisdictions:
-                if j.name.lower().split()[0] in text:
-                    chosen, method, confidence = j, "name_in_text", 0.55
+                if j.name and j.name.lower().split()[0] in text:
+                    chosen, method, confidence = j, "name_in_text", 0.5
                     break
         departments = []
         if chosen:
-            departments = [{"id": d.id, "code": d.code, "name": d.name, "category": d.category}
-                           for d in db.scalars(select(Department).where(Department.jurisdiction_id == chosen.id))]
+            owner_ids = [j.id for j in R.ancestors(db, chosen)]
+            departments = [{"id": d.id, "code": d.code, "name": d.name, "category": d.category, "jurisdiction_id": d.jurisdiction_id}
+                           for d in db.scalars(select(Department).where(Department.jurisdiction_id.in_(owner_ids)))]
+        names = {k: v["name"] for k, v in location_info.items() if isinstance(v, dict)}
         return {
             "jurisdiction_id": chosen.id if chosen else None,
             "jurisdiction_code": chosen.code if chosen else None,
             "jurisdiction_name": chosen.name if chosen else None,
             "method": method, "distance_km": round(distance_km, 2) if distance_km is not None else None,
-            "confidence": confidence, "departments": departments,
-            "nearest": [{"name": j.name, "distance_km": round(d, 2)} for d, j in ranked[:3]],
-            "note": None if chosen else "Location outside all configured jurisdictions - sent to state administrator.",
+            "confidence": confidence, "departments": departments, "location_info": names,
+            "note": None if chosen else "The location is outside every configured boundary - sent to the state administrator.",
         }, "heuristic", ""
 
 
@@ -416,25 +423,26 @@ def duplicate_agent(state: dict) -> tuple[dict, str, str]:
 
 
 # =========================================================================== 7. department
-SUPPORTING = {"water": ["roads"], "sanitation": ["water"], "construction": ["roads"], "electricity": []}
+SUPPORTING = {"water": ["roads"], "sanitation": ["water"], "drainage": ["sanitation"], "construction": ["roads"], "electricity": []}
 
 
 @agent("department")
 def department_agent(state: dict) -> tuple[dict, str, str]:
     category = (state.get("classification") or {}).get("category")
     routing = state.get("routing") or {}
-    depts = routing.get("departments") or []
-    primary = next((d for d in depts if d["category"] == category), None)
-    supporting = [d for d in depts if d["category"] in SUPPORTING.get(category or "", [])]
-    if not routing.get("jurisdiction_id"):
-        note = "No jurisdiction resolved; department will be chosen by the state administrator."
-    elif primary is None:
-        note = f"Jurisdiction has no {CATEGORY_LABELS.get(category or '', category)} department configured."
-    else:
-        note = f"{primary['name']} ({primary['code']}) handles {CATEGORY_LABELS.get(category, category)} complaints in {routing.get('jurisdiction_name')}."
-    return {"department_id": primary["id"] if primary else None, "department_code": primary["code"] if primary else None,
-            "department_name": primary["name"] if primary else None, "supporting_departments": supporting,
-            "rationale": note}, "heuristic", ""
+    loc = (state.get("intake") or {}).get("location") or {}
+    with SessionLocal() as db:
+        res = R.route(db, loc.get("lat"), loc.get("lng"), category, routing.get("jurisdiction_id"))
+        dept = res.department
+        depts = routing.get("departments") or []
+        supporting = [d for d in depts if d["category"] in SUPPORTING.get(category or "", [])]
+        return {"routing_status": res.status,
+                "department_id": dept.id if dept else None, "department_code": dept.code if dept else None,
+                "department_name": dept.name if dept else None, "department_category": dept.category if dept else None,
+                "office_id": res.office.id if res.office else None, "office_name": res.office.name if res.office else None,
+                "jurisdiction_id": res.jurisdiction_id,
+                "candidates": res.candidates, "supporting_departments": supporting,
+                "rationale": res.reason}, "heuristic", ""
 
 
 # =========================================================================== 8. history (RAG)
@@ -539,7 +547,7 @@ def evaluation_agent(state: dict) -> tuple[dict, str, str]:
         sev = max(5, min(100, sev))
         level = "critical" if sev >= 85 else "high" if sev >= 65 else "medium" if sev >= 40 else "low"
         safety = "high" if category in ("electricity", "roads") and sev >= 65 else "medium" if sev >= 45 else "low"
-        health = "high" if category in ("sanitation", "water") and sev >= 60 else "medium" if category in ("sanitation", "water") else "low"
+        health = "high" if category in ("sanitation", "drainage", "water") and sev >= 60 else "medium" if category in ("sanitation", "drainage", "water") else "low"
         return {"severity_score": sev, "severity_level": level, "estimated_people_affected": base["people"],
                 "safety_risk": safety, "public_health_risk": health, "risks": base["risks"] + list(vi.get("hazards") or []),
                 "estimated_effort_hours": base["effort_hours"], "estimated_cost_inr_min": base["cost"][0],
@@ -588,6 +596,11 @@ def planning_agent(state: dict) -> tuple[dict, str, str]:
     priority = cls.get("priority") or "medium"
     routing = state.get("routing") or {}
     dept_by_cat = {d["category"]: d for d in routing.get("departments") or []}
+    routed = state.get("department") or {}
+    if routed.get("department_id"):
+        dept_by_cat[routed.get("department_category") or category] = {
+            "id": routed["department_id"], "code": routed["department_code"], "name": routed["department_name"]}
+        dept_by_cat.setdefault(category, dept_by_cat[routed.get("department_category") or category])
     hist = state.get("history") or {}
 
     def heuristic() -> dict:

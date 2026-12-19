@@ -29,7 +29,9 @@ backend/    Python FastAPI + SQLAlchemy + LangGraph agents + Chroma (RAG)
 |---|---|
 | `super_admin` | Every jurisdiction |
 | `jurisdiction_lead` (e.g. Kakinada Commissioner) | All complaints of their local body, all its departments; assigns, rejects, merges, approves closure |
-| `department_officer` (e.g. `KKD-RD` Roads) | Complaints and tasks of their department; updates task progress, uploads completion photos |
+| `department_officer` (e.g. `KKD-EL` Electricity) | Complaints of their department, or only their office if they have one. Plans tasks for their own department and gives them to field staff; can ask for closure |
+| `supervisor` | Same view as the department officer, read-only: monitors complaints, tasks and each team member's workload |
+| `field_staff` | Only the tasks given to them (**My tasks**): starts, blocks and completes them, uploads completion photos, gets directions to the spot |
 
 Pages:
 - Dashboard: stats, 30-day trend, category/priority/status/department charts, complaint map
@@ -169,16 +171,43 @@ Other jurisdictions follow the same pattern: `lead.<name>@…` and `<dept>.<name
 | PDP | Peddapuram | `PDP-…` |
 | PTP | Pithapuram | `PTP-…` |
 
-Each jurisdiction has a centre point and radius, used to route complaints by GPS. To add or change one, edit `JURISDICTIONS` in `backend/app/seed.py`. Routing rules for a complaint outside every boundary:
-- close to a boundary (within 2.5× its radius): goes to the nearest body, with lower confidence
-- otherwise: matched by a place name in the description
-- otherwise: goes to the state administrator
+### Locations & Departments page (state administrator)
+
+Sidebar → **Locations & Offices** (only the state administrator sees it). Four tabs:
+
+- **Import from Excel:** upload the district workbook (.xlsx or .csv). Every sheet is read and the columns are recognised from their headings: District, Municipality, Mandal, Ward, Village, Department, Office, Address, Phone, Email, Latitude, Longitude. The preview shows missing information, wrong coordinates and duplicate rows. Correct cells in the table, press **Check again**, then **Save**. Imported offices start with routing switched **off**. Coordinates are never invented: offices without them are listed so you can place them on the map. A **Template** button downloads an example workbook.
+- **Map & offices:** search a place, go to a local body, add an office by clicking its location, drag its pin, tick **Location verified**, draw (or upload GeoJSON/KML) its **service area**, then switch **Automatic routing** on. **Test routing** shows where a complaint from any spot would go, and why.
+- **Departments & places:** add or edit departments (Electricity, Water Supply, Sanitation, Roads, Drainage, Other …), districts, municipalities, mandals, wards and villages, and their boundaries.
+- **Needs routing:** complaints the system could not match to an office. Send each to an office or a department.
+
+### Sign-in, dashboards and user accounts
+
+- **One sign-in page** (`/login`) for every government user. After signing in, the account's role, district or local body, department and office decide where the person lands:
+  - administrator and leads: the overall **Dashboard**;
+  - department officer and supervisor: their **Department dashboard** (Electricity, Water Supply, Sanitation, Roads, Drainage …). Each has its own colour and icon, and shows open complaints, complaints still waiting for tasks, overdue work, the team's workload, the most reported problems, a 14-day chart and a map. Staff tied to one office see only that office.
+  - field staff: **My tasks**.
+- Administrators and leads can open any department's dashboard from **Departments → Dashboard**.
+- **Users & Access** (administrator only): create accounts and set the role, district, municipality or mandal, department, office and starting password. You can also edit, disable or reset passwords. A disabled account cannot sign in, and its open tasks go back to the department.
+- Closure approval, rejection and merging duplicates stay with the lead or administrator.
+- Sample team accounts for Kakinada (password `Password@123`): `sup.el.kakinada@…` (supervisor) and `field1.el.kakinada@…` / `field2.el.kakinada@…` (field staff). The same pattern works for `ws`, `sn`, `rd`, and `dr` or `dra`. To add them to an existing database: `python -m app.seed --teams`.
+
+### How a complaint is routed
+
+1. The GPS or map location is matched against the drawn **boundaries**: district, municipality or mandal, then ward or village.
+2. The AI decides the complaint type: electricity, water, roads and so on.
+3. The complaint goes to the routing-enabled office of that type whose **service area contains the location**. If several do, the smallest (most local) area wins. **It is never given to the nearest office just because it is close.**
+4. If no office of that type has routing switched on in that place yet, the complaint goes to the department as a whole, as before.
+5. If offices of that type exist there but none covers the exact spot, or the place cannot be identified, the complaint goes to the state administrator under **Needs routing**.
+
+Officers linked to an office see only that office's complaints and tasks, plus department-wide ones. Leads see complaints located in their area and those handled by their departments. The citizen's tracking page shows eight steps, from Complaint received to Complaint resolved, plus the office name. Employee names are not shown.
+
+Local bodies without a drawn boundary still use the centre point and radius from `backend/app/seed.py`.
 
 ---
 
 ## 5. Database tables
 
-`users`, `jurisdictions`, `departments`, `complaints`, `investigation_cases`, `evidence`, `agent_runs`, `department_tasks`, `task_dependencies`, `sla_records`, `approvals`, `notifications`. All have foreign keys; see `backend/app/models.py`.
+`users`, `jurisdictions`, `admin_areas` (wards/villages), `departments`, `offices` (location + service area), `complaints`, `investigation_cases`, `evidence`, `agent_runs`, `department_tasks`, `task_dependencies`, `sla_records`, `approvals`, `notifications`. All have foreign keys; see `backend/app/models.py`.
 
 ## 6. Main API endpoints
 | Method & path | Purpose |
@@ -190,6 +219,8 @@ Each jurisdiction has a centre point and radius, used to route complaints by GPS
 | `POST /api/complaints/{id}/assign` · `/reject` · `/mark-duplicate` · `/reanalyze` · `/closure/decision` | Official actions |
 | `GET /api/tasks` · `PATCH /api/tasks/{id}` · `POST /api/tasks/{id}/evidence` | Department work |
 | `GET /api/dashboard/stats` · `GET /api/sla` · `POST /api/sla/run` · `GET /api/agents` · `GET /api/notifications` | Monitoring |
+| `GET /api/dashboard/department` · `/api/admin/users` (list, create, edit, `/{id}/password`, `/options`) | Department dashboards · user accounts (administrator) |
+| `/api/admin/geo/…` (`overview`, `import/preview`, `import/check`, `import/commit`, `search`, `test-route`, `offices`, `departments`, `jurisdictions`, `areas`, `manual-review`) | Locations & Departments page (state administrator only) |
 
 ## 7. Project structure
 ```

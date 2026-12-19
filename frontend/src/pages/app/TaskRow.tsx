@@ -1,11 +1,11 @@
-import { Camera, CheckCircle2, Link2, Loader2, Pause, Play, Sparkles } from 'lucide-react'
+import { Camera, CheckCircle2, Link2, Loader2, Pause, Play, Sparkles, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ErrorBox, Modal, PriorityBadge, StatusBadge } from '../../components/ui'
 import { api, errorMessage } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
-import { dueLabel, fmtDate } from '../../lib/format'
-import type { Task } from '../../lib/types'
+import { ROLE_LABELS, dueLabel, fmtDate } from '../../lib/format'
+import type { Task, User } from '../../lib/types'
 
 export default function TaskRow({ task, allTasks, onChanged, showComplaint = false }: {
   task: Task; allTasks?: Task[]; onChanged: () => void; showComplaint?: boolean
@@ -14,7 +14,10 @@ export default function TaskRow({ task, allTasks, onChanged, showComplaint = fal
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [completing, setCompleting] = useState(false)
-  const canEdit = user?.role === 'super_admin' || user?.role === 'jurisdiction_lead' || user?.department_id === task.department.id
+  // the server says what this user may do with the task (field staff: only their own; supervisors: watch only)
+  const canEdit = task.can_update ?? (user?.role === 'super_admin' || user?.role === 'jurisdiction_lead')
+  const canReassign = task.can_reassign ?? false
+  const [picking, setPicking] = useState(false)
   const done = ['completed', 'cancelled'].includes(task.status)
   const due = dueLabel(task.due_at, done)
   const deps = (allTasks ?? []).filter((t) => task.depends_on.includes(t.id))
@@ -44,7 +47,8 @@ export default function TaskRow({ task, allTasks, onChanged, showComplaint = fal
           </div>
           <div className="mt-0.5 text-xs text-slate-500">
             {task.department.name} <span className="font-mono">({task.department.code})</span>
-            {task.assigned_to && ` · ${task.assigned_to.full_name}`}
+            {task.office && ` · ${task.office.name}`}
+            {' · '}{task.assigned_to ? <span className="font-medium text-slate-700">{task.assigned_to.full_name}</span> : <span className="text-amber-700">nobody assigned</span>}
             {' · '}<span className={due.overdue ? 'font-medium text-red-600' : ''}>{done ? `Completed ${fmtDate(task.completed_at)}` : due.text}</span>
           </div>
           {showComplaint && task.complaint && (
@@ -62,16 +66,51 @@ export default function TaskRow({ task, allTasks, onChanged, showComplaint = fal
         </div>
         <div className="flex items-center gap-2"><PriorityBadge priority={task.priority} /><StatusBadge status={task.status} /></div>
       </div>
-      {canEdit && !done && (
+      {(canEdit || canReassign) && !done && (
         <div className="mt-3 flex flex-wrap gap-2">
+          {canReassign && <button className="btn-secondary py-1 text-xs" disabled={busy} onClick={() => setPicking(!picking)}><UserPlus className="h-3.5 w-3.5" /> {task.assigned_to ? 'Change person' : 'Assign to staff'}</button>}
+          {canEdit && <>
           {task.status !== 'in_progress' && <button className="btn-secondary py-1 text-xs" disabled={busy || waiting.length > 0} onClick={() => setStatus('in_progress')}><Play className="h-3.5 w-3.5" /> Start</button>}
           {task.status === 'in_progress' && <button className="btn-secondary py-1 text-xs" disabled={busy} onClick={() => setStatus('blocked')}><Pause className="h-3.5 w-3.5" /> Blocked</button>}
           <button className="btn-success py-1 text-xs" disabled={busy || waiting.length > 0} onClick={() => setCompleting(true)}><CheckCircle2 className="h-3.5 w-3.5" /> Complete</button>
+          </>}
           {busy && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
         </div>
       )}
+      {picking && canReassign && !done && <AssigneePicker task={task} onPicked={async (id) => {
+        setBusy(true); setError(null)
+        try {
+          await api.patch(`/api/tasks/${task.id}`, { assigned_to_id: id })
+          setPicking(false); onChanged()
+        } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+      }} />}
       {error && <div className="mt-2"><ErrorBox message={error} /></div>}
       {completing && <CompleteModal task={task} onClose={() => setCompleting(false)} onDone={async (notes) => { if (await setStatus('completed', notes)) setCompleting(false) }} busy={busy} error={error} />}
+    </div>
+  )
+}
+
+/** Department officers (and leads) give a task to one of the department's officers or field staff. */
+function AssigneePicker({ task, onPicked }: { task: Task; onPicked: (id: number) => void }) {
+  const [list, setList] = useState<User[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  if (list === null && !error) {
+    api.get<User[]>('/api/users', { department_id: task.department.id })
+      .then((us) => setList(us.filter((u) => (u.role === 'field_staff' || u.role === 'department_officer')
+        && (!task.office || !u.office_id || u.office_id === task.office.id))))
+      .catch((e) => setError(errorMessage(e)))
+  }
+  if (error) return <div className="mt-2"><ErrorBox message={error} /></div>
+  if (list === null) return <Loader2 className="mt-2 h-4 w-4 animate-spin text-slate-400" />
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 p-2 text-sm">
+      <span className="text-slate-600">Give to:</span>
+      <select className="input w-auto py-1 text-sm" defaultValue="" onChange={(e) => e.target.value !== '' && onPicked(Number(e.target.value))}>
+        <option value="" disabled>Choose a person…</option>
+        {list.map((u) => <option key={u.id} value={u.id}>{u.full_name} · {ROLE_LABELS[u.role]}{u.office ? ` · ${u.office.name}` : ''}</option>)}
+        {task.assigned_to && <option value={0}>Nobody (unassign)</option>}
+      </select>
+      {list.length === 0 && <span className="text-xs text-slate-500">No field staff in this department yet. The administrator adds them under Users & Access.</span>}
     </div>
   )
 }

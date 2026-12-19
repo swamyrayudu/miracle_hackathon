@@ -1,4 +1,4 @@
-export type Role = 'super_admin' | 'jurisdiction_lead' | 'department_officer'
+export type Role = 'super_admin' | 'jurisdiction_lead' | 'department_officer' | 'supervisor' | 'field_staff'
 export type Priority = 'low' | 'medium' | 'high' | 'critical'
 
 export interface Jurisdiction {
@@ -7,9 +7,27 @@ export interface Jurisdiction {
   name: string
   district: string
   body_type: string
-  center_lat: number
-  center_lng: number
+  center_lat: number | null
+  center_lng: number | null
   radius_km: number
+  parent_id?: number | null
+  has_boundary?: boolean
+}
+
+export interface OfficeRef {
+  id: number
+  code: string
+  name: string
+  department_id: number
+  address: string
+  phone: string
+  email: string
+  latitude: number | null
+  longitude: number | null
+  area_id: number | null
+  location_verified: boolean
+  routing_enabled: boolean
+  has_service_area: boolean
 }
 
 export interface Department {
@@ -35,6 +53,8 @@ export interface User {
   department_id: number | null
   jurisdiction: Jurisdiction | null
   department: Department | null
+  office_id?: number | null
+  office?: OfficeRef | null
 }
 
 export interface Evidence {
@@ -67,6 +87,9 @@ export interface ComplaintSummary {
   landmark: string
   jurisdiction: Jurisdiction | null
   department: Department | null
+  office?: OfficeRef | null
+  routing_status?: string | null
+  location_info?: Record<string, string>
   duplicate_of_id: number | null
   duplicate_count: number
   citizen_name: string
@@ -133,6 +156,11 @@ export interface Task {
   created_at: string
   complaint?: ComplaintSummary
   is_overdue?: boolean
+  office?: OfficeRef | null
+  /** may start, block or complete it and add photos */
+  can_update?: boolean
+  /** may give it to a staff member or cancel it */
+  can_reassign?: boolean
 }
 
 export interface AgentRun {
@@ -199,6 +227,7 @@ export interface ComplaintDetail extends ComplaintSummary {
   sla: SLARecord[]
   timeline: TimelineItem[]
   can_manage: boolean
+  can_assign?: boolean
 }
 
 export interface NotificationItem {

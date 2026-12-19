@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Complaint, Department, DepartmentTask, Jurisdiction, User
+from ..models import DEPT_ROLES, Complaint, Department, DepartmentTask, Jurisdiction, User
 from ..schemas import department_out, jurisdiction_out, user_out
 from ..security import get_current_user, require_roles
 from ..services.sla import as_utc
@@ -34,7 +34,7 @@ def jurisdictions(db: Session = Depends(get_db), user: User = Depends(get_curren
 @router.get("/departments")
 def departments(jurisdiction_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     stmt = select(Department).order_by(Department.code)
-    if user.role == "department_officer":
+    if user.role in DEPT_ROLES:
         stmt = stmt.where(Department.id == user.department_id)
     elif user.role == "jurisdiction_lead":
         stmt = stmt.where(Department.jurisdiction_id == user.jurisdiction_id)
@@ -67,10 +67,12 @@ def departments(jurisdiction_id: int | None = None, db: Session = Depends(get_db
 
 @router.get("/users")
 def users(department_id: int | None = None, db: Session = Depends(get_db),
-          user: User = Depends(require_roles("super_admin", "jurisdiction_lead"))):
+          user: User = Depends(require_roles("super_admin", "jurisdiction_lead", "department_officer", "supervisor"))):
     stmt = select(User).where(User.is_active.is_(True)).order_by(User.full_name)
     if user.role == "jurisdiction_lead":
         stmt = stmt.where(User.jurisdiction_id == user.jurisdiction_id)
+    elif user.role in DEPT_ROLES:
+        stmt = stmt.where(User.department_id == user.department_id)
     if department_id:
         stmt = stmt.where(User.department_id == department_id)
     return [user_out(u) for u in db.scalars(stmt)]

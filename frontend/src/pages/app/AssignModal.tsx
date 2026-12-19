@@ -2,7 +2,9 @@ import { Loader2, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { ErrorBox, Modal } from '../../components/ui'
 import { api, errorMessage } from '../../lib/api'
+import { useAuth } from '../../lib/auth'
 import type { ComplaintDetail, Department, Priority, User } from '../../lib/types'
+import { ROLE_LABELS } from '../../lib/format'
 import { useApi } from '../../lib/useApi'
 
 interface Row {
@@ -20,10 +22,13 @@ interface Row {
 /** Officials turn the AI plan into real department tasks: they can edit, drop or add tasks before assigning. */
 export default function AssignModal({ complaint, onClose, onSaved }: { complaint: ComplaintDetail; onClose: () => void; onSaved: (d: ComplaintDetail) => void }) {
   const depts = useApi(() => api.get<(Department & { officers: User[] })[]>('/api/departments', { jurisdiction_id: complaint.jurisdiction?.id ?? undefined }), [])
-  const fallbackDept = complaint.department?.id ?? 0
+  const { user } = useAuth()
+  // a department officer plans work only for their own department; other departments' AI suggestions start unticked
+  const ownOnly = user?.role === 'department_officer'
+  const fallbackDept = ownOnly ? user?.department_id ?? 0 : complaint.department?.id ?? 0
   const fromAi = complaint.tasks.length === 0 ? (complaint.case?.recommended_tasks ?? []) : []
   const [rows, setRows] = useState<Row[]>(fromAi.length ? fromAi.map((t) => ({
-    include: true, department_id: t.department_id ?? fallbackDept, title: t.title, description: t.description ?? '',
+    include: !ownOnly || (t.department_id ?? fallbackDept) === user?.department_id, department_id: t.department_id ?? fallbackDept, title: t.title, description: t.description ?? '',
     priority: complaint.priority, due_in_hours: t.estimated_hours, assigned_to_id: null, depends_on: t.depends_on, ai_generated: true,
   })) : [{ include: true, department_id: fallbackDept, title: '', description: '', priority: complaint.priority, due_in_hours: 72, assigned_to_id: null, depends_on: [], ai_generated: false }])
   const [notes, setNotes] = useState('')
@@ -82,9 +87,14 @@ export default function AssignModal({ complaint, onClose, onSaved }: { complaint
                     <span className="text-slate-500">h</span>
                   </label>
                   <select className="input sm:col-span-2" value={r.assigned_to_id ?? 0} onChange={(e) => update(i, { assigned_to_id: Number(e.target.value) || null })}>
-                    <option value={0}>Any officer</option>
-                    {dept?.officers.map((o) => <option key={o.id} value={o.id}>{o.full_name}</option>)}
+                    <option value={0}>Not given to anyone yet</option>
+                    {dept?.officers.filter((o) => o.role === 'field_staff' || o.role === 'department_officer').map((o) => (
+                      <option key={o.id} value={o.id}>{o.full_name} · {ROLE_LABELS[o.role]}{o.office ? ` · ${o.office.name}` : ''}</option>
+                    ))}
                   </select>
+                  {depts.data && r.department_id > 0 && !dept && (
+                    <p className="text-xs text-amber-700 sm:col-span-6">Suggested for another department. Only the lead can give work to other departments; leave it unticked or pick your department.</p>
+                  )}
                   {i > 0 && (
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 sm:col-span-6">
                       <span>Starts after:</span>

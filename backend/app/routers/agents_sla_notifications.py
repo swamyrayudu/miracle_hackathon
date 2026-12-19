@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 from ..ai.agents import AGENT_CATALOG
 from ..config import get_settings
 from ..database import get_db
-from ..models import AgentRun, Complaint, Notification, SLARecord, User
+from ..models import DEPT_ROLES, AgentRun, Complaint, Notification, SLARecord, User
 from ..schemas import agent_run_out, complaint_summary, notification_out, sla_out
-from ..security import get_current_user, require_roles, scope_complaints
+from ..security import get_current_user, officer_task_filter, require_roles, scope_complaints
 from ..services.sla import run_sla_check
 from ..services.storage import active_provider
 
@@ -82,8 +82,8 @@ def sla_records(status: str | None = None, db: Session = Depends(get_db), user: 
     visible = scope_complaints(select(Complaint.id), user)
     stmt = select(SLARecord).where(SLARecord.complaint_id.in_(visible))
     stmt = stmt.where(SLARecord.status == status) if status else stmt.where(SLARecord.status.in_(("at_risk", "breached")))
-    if user.role == "department_officer":
-        stmt = stmt.where(SLARecord.task_id.is_(None) | SLARecord.task.has(department_id=user.department_id))
+    if user.role in DEPT_ROLES:
+        stmt = stmt.where(SLARecord.task_id.is_(None) | SLARecord.task.has(officer_task_filter(user)))
     out = []
     for s in db.scalars(stmt.order_by(SLARecord.escalation_level.desc(), SLARecord.due_at).limit(300)):
         out.append({**sla_out(s), "complaint": complaint_summary(s.complaint),

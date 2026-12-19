@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import models as m
 
-Category = Literal["roads", "water", "electricity", "sanitation", "construction", "public_services"]
+Category = Literal["roads", "water", "electricity", "sanitation", "drainage", "construction", "public_services"]
 Priority = Literal["low", "medium", "high", "critical"]
 
 
@@ -79,6 +79,20 @@ def jurisdiction_out(j: m.Jurisdiction | None) -> dict | None:
     return {
         "id": j.id, "code": j.code, "name": j.name, "district": j.district, "body_type": j.body_type,
         "center_lat": j.center_lat, "center_lng": j.center_lng, "radius_km": j.radius_km,
+        "parent_id": j.parent_id, "has_boundary": j.boundary is not None,
+    }
+
+
+def office_out(o: m.Office | None, public: bool = False) -> dict | None:
+    if o is None:
+        return None
+    if public:  # citizens see the office name and public address only
+        return {"name": o.name, "address": o.address}
+    return {
+        "id": o.id, "code": o.code, "name": o.name, "department_id": o.department_id, "address": o.address,
+        "phone": o.phone, "email": o.email, "latitude": o.latitude, "longitude": o.longitude,
+        "area_id": o.area_id, "location_verified": o.location_verified, "routing_enabled": o.routing_enabled,
+        "has_service_area": o.service_area is not None,
     }
 
 
@@ -99,6 +113,7 @@ def user_out(u: m.User | None) -> dict | None:
     return {
         "id": u.id, "email": u.email, "full_name": u.full_name, "phone": u.phone, "role": u.role,
         "designation": u.designation, "jurisdiction_id": u.jurisdiction_id, "department_id": u.department_id,
+        "office_id": u.office_id, "office": office_out(u.office),
         "jurisdiction": jurisdiction_out(u.jurisdiction), "department": department_out(u.department),
     }
 
@@ -123,6 +138,7 @@ def complaint_summary(c: m.Complaint) -> dict:
         "ai_status": c.ai_status, "latitude": c.latitude, "longitude": c.longitude,
         "address": c.address, "landmark": c.landmark,
         "jurisdiction": jurisdiction_out(c.jurisdiction), "department": department_out(c.department),
+        "office": office_out(c.office), "routing_status": c.routing_status, "location_info": c.location_info or {},
         "duplicate_of_id": c.duplicate_of_id, "duplicate_count": c.duplicate_count,
         "citizen_name": c.citizen_name, "citizen_phone": c.citizen_phone,
         "sla_due_at": iso(c.sla_due_at), "created_at": iso(c.created_at), "updated_at": iso(c.updated_at),
@@ -149,7 +165,7 @@ def task_out(t: m.DepartmentTask) -> dict:
     return {
         "id": t.id, "complaint_id": t.complaint_id, "title": t.title, "description": t.description,
         "status": t.status, "priority": t.priority, "sequence": t.sequence, "ai_generated": t.ai_generated,
-        "department": department_out(t.department), "assigned_to": user_out(t.assigned_to),
+        "department": department_out(t.department), "office": office_out(t.office), "assigned_to": user_out(t.assigned_to),
         "assigned_by": user_out(t.assigned_by), "due_at": iso(t.due_at), "started_at": iso(t.started_at),
         "completed_at": iso(t.completed_at), "completion_notes": t.completion_notes,
         "depends_on": [d.depends_on_task_id for d in t.dependencies],

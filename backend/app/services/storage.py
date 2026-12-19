@@ -36,7 +36,7 @@ def active_provider() -> str:
         return p
     if settings.cloudinary_cloud_name and settings.cloudinary_api_key and settings.cloudinary_api_secret:
         return "cloudinary"
-    if settings.supabase_url and settings.supabase_service_role_key:
+    if settings.supabase_api_url and settings.supabase_service_role_key:
         return "supabase"
     return "local"
 
@@ -93,7 +93,7 @@ def store_bytes(data: bytes, filename: str, content_type: str, folder: str) -> S
 
         if provider == "supabase":
             bucket = settings.supabase_storage_bucket
-            base = settings.supabase_url.rstrip("/")
+            base = settings.supabase_api_url
             resp = httpx.post(
                 f"{base}/storage/v1/object/{bucket}/{key}",
                 content=data,
@@ -110,8 +110,10 @@ def store_bytes(data: bytes, filename: str, content_type: str, folder: str) -> S
     except HTTPException:
         raise
     except Exception as exc:
-        log.exception("Upload to %s failed", provider)
-        raise HTTPException(502, f"Could not store the file ({provider}): {exc}") from exc
+        # Never lose a citizen's complaint because cloud storage is misconfigured (wrong URL, missing bucket):
+        # keep the file on this server and log loudly so the administrator fixes the setting.
+        log.error("Upload to %s failed (%s); saved on the server's disk instead. Check the storage settings in .env.",
+                  provider, str(exc)[:200])
 
     # local fallback
     path = Path(settings.local_upload_dir) / key

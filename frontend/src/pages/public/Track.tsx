@@ -15,10 +15,11 @@ interface TrackResult {
   evidence: { id: number; kind: string; url: string }[]
   tasks: { title: string; department: string; status: string; due_at: string | null; completed_at: string | null }[]
   timeline: { title: string; message: string; created_at: string }[]
+  office?: { name: string; address: string } | null
+  area?: Record<string, string> | null
+  progress?: { key: string; label: string; done: boolean; at: string | null; current?: boolean }[]
 }
 
-const STAGES = ['submitted', 'under_review', 'assigned', 'in_progress', 'pending_closure', 'closed']
-const STAGE_LABELS = ['Submitted', 'Reviewed', 'Assigned', 'Work started', 'Verification', 'Closed']
 
 export default function Track() {
   const params = useParams()
@@ -40,6 +41,13 @@ export default function Track() {
     }
   }
 
+  // Keep the page live: every 30 s while the complaint is open (any department update shows up here).
+  useEffect(() => {
+    if (!data || ['closed', 'rejected', 'duplicate'].includes(data.status)) return
+    const t = setInterval(() => load(data.tracking_code, phone, true), 30000)
+    return () => clearInterval(t)
+  }, [data?.tracking_code, data?.status]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // While the AI agents are still running, refresh every few seconds.
   useEffect(() => {
     if (!data || !['pending', 'processing'].includes(data.ai_status)) return
@@ -53,7 +61,6 @@ export default function Track() {
     load()
   }
 
-  const stageIndex = data ? (data.status === 'analyzing' ? 0 : STAGES.indexOf(data.status)) : -1
   const terminal = data && ['rejected', 'duplicate'].includes(data.status)
 
   return (
@@ -92,11 +99,14 @@ export default function Track() {
               )}
 
               {!terminal ? (
-                <ol className="mt-6 grid grid-cols-6 gap-1">
-                  {STAGE_LABELS.map((label, i) => (
-                    <li key={label} className="text-center">
-                      <div className={`mx-auto h-2 rounded-full ${i <= stageIndex ? 'bg-blue-600' : 'bg-slate-200'}`} />
-                      <div className={`mt-2 text-[11px] sm:text-xs ${i <= stageIndex ? 'font-medium text-blue-700' : 'text-slate-400'}`}>{label}</div>
+                <ol className="mt-6 grid gap-3 sm:grid-cols-8 sm:gap-1">
+                  {(data.progress ?? []).map((st) => (
+                    <li key={st.key} className="flex items-center gap-3 sm:block sm:text-center">
+                      <div className={`h-3 w-3 shrink-0 rounded-full sm:mx-auto sm:h-2 sm:w-full ${st.done ? 'bg-blue-600' : st.current ? 'bg-blue-300 animate-pulse' : 'bg-slate-200'}`} />
+                      <div>
+                        <div className={`text-sm sm:mt-2 sm:text-[11px] sm:leading-tight ${st.done ? 'font-medium text-blue-700' : st.current ? 'text-blue-600' : 'text-slate-400'}`}>{st.label}</div>
+                        {st.at && <div className="text-[11px] text-slate-400 sm:text-[10px]">{fmtDate(st.at, false)}</div>}
+                      </div>
                     </li>
                   ))}
                 </ol>
@@ -107,8 +117,9 @@ export default function Track() {
               )}
 
               <div className="mt-6 grid gap-4 text-sm sm:grid-cols-3">
-                <div className="flex gap-2"><MapPin className="h-4 w-4 shrink-0 text-slate-400" /><div><div className="text-slate-400">Local body</div>{data.jurisdiction ?? 'Being identified'}</div></div>
-                <div className="flex gap-2"><Building2 className="h-4 w-4 shrink-0 text-slate-400" /><div><div className="text-slate-400">Department</div>{data.department ?? '—'} {data.department_code && <span className="font-mono text-xs text-slate-500">({data.department_code})</span>}</div></div>
+                <div className="flex gap-2"><MapPin className="h-4 w-4 shrink-0 text-slate-400" /><div><div className="text-slate-400">Local body</div>{data.jurisdiction ?? 'Being identified'}{data.area && (data.area.ward || data.area.village || data.area.mandal) && <span className="block text-xs text-slate-500">{[data.area.ward && (/^ward/i.test(data.area.ward) ? data.area.ward : `Ward ${data.area.ward}`), data.area.village, data.area.mandal && `${data.area.mandal} mandal`].filter(Boolean).join(' · ')}</span>}</div></div>
+                <div className="flex gap-2"><Building2 className="h-4 w-4 shrink-0 text-slate-400" /><div><div className="text-slate-400">Department</div>{data.department ?? 'Being identified'}
+                  {data.office && <div className="mt-1 text-slate-700">{data.office.name}{data.office.address && <span className="block text-xs text-slate-500">{data.office.address}</span>}</div>}</div></div>
                 <div className="flex gap-2"><CalendarClock className="h-4 w-4 shrink-0 text-slate-400" /><div><div className="text-slate-400">Target date</div>{data.closed_at ? `Closed ${fmtDate(data.closed_at, false)}` : data.sla_due_at ? `${fmtDate(data.sla_due_at, false)} (${dueLabel(data.sla_due_at).text})` : '—'}</div></div>
               </div>
               {data.ai_summary && (

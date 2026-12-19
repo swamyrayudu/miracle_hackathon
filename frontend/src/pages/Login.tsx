@@ -4,10 +4,15 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ErrorBox } from '../components/ui'
 import { errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
+import { homePath } from '../lib/format'
 
 const DEMO = [
   ['State administrator', 'admin@grievance.gov.in', 'Admin@123'],
   ['Kakinada lead (Commissioner)', 'lead.kakinada@grievance.gov.in', 'Password@123'],
+  ['Kakinada Electricity officer (KKD-EL)', 'el.kakinada@grievance.gov.in', 'Password@123'],
+  ['Kakinada Electricity supervisor', 'sup.el.kakinada@grievance.gov.in', 'Password@123'],
+  ['Kakinada Electricity field staff', 'field1.el.kakinada@grievance.gov.in', 'Password@123'],
+  ['Kakinada Water officer (KKD-WS)', 'ws.kakinada@grievance.gov.in', 'Password@123'],
   ['Kakinada Roads officer (KKD-RD)', 'rd.kakinada@grievance.gov.in', 'Password@123'],
   ['Korangi lead', 'lead.korangi@grievance.gov.in', 'Password@123'],
 ]
@@ -20,16 +25,18 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const from = (location.state as { from?: string } | null)?.from ?? '/app'
+  // A link someone opened before signing in wins; otherwise each role goes to its own dashboard.
+  const from = (location.state as { from?: string } | null)?.from
+  const target = (role: string) => (from && from !== '/app' ? from : homePath(role))
 
-  if (user) return <Navigate to={from} replace />
+  if (user) return <Navigate to={target(user.role)} replace />
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true); setError(null)
     try {
-      await login(email, password)
-      navigate(from, { replace: true })
+      const u = await login(email, password)
+      navigate(target(u.role), { replace: true })
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -46,8 +53,8 @@ export default function Login() {
         </Link>
         <form onSubmit={submit} className="card space-y-4 p-6">
           <div>
-            <h1 className="text-lg font-semibold">Officials sign in</h1>
-            <p className="text-sm text-slate-500">For jurisdiction leads, department officers and administrators.</p>
+            <h1 className="text-lg font-semibold">Government staff sign in</h1>
+            <p className="text-sm text-slate-500">One sign-in for every department and office. You are taken to your own dashboard.</p>
           </div>
           <div>
             <label className="label" htmlFor="email">Email</label>

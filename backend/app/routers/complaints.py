@@ -16,7 +16,9 @@ from ..schemas import (
     AssignRequest, ClosureDecision, ComplaintUpdate, DuplicateRequest, RejectRequest, agent_run_out, approval_out,
     case_out, complaint_summary, evidence_out, notification_out, sla_out, task_out,
 )
-from ..security import can_manage_complaint, can_view_complaint, get_current_user, require_roles, scope_complaints
+from ..services.routing import ancestors, office_for_department
+from ..security import (can_assign_tasks, can_manage_complaint, can_view_complaint, check_assignee, get_current_user,
+                        require_roles, scope_complaints, task_permissions)
 from ..services.notify import leads_for, notify_citizen, notify_users, officers_for
 from ..services.sla import as_utc
 
@@ -52,6 +54,7 @@ def _get_for_manage(db: Session, complaint_id: int, user: User) -> Complaint:
 def list_complaints(
     status: str | None = None, category: str | None = None, priority: str | None = None,
     department_id: int | None = None, jurisdiction_id: int | None = None, q: str | None = None,
+    routing_status: str | None = None, office_id: int | None = None,
     overdue: bool = False, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
@@ -68,6 +71,10 @@ def list_complaints(
         stmt = stmt.where(Complaint.department_id == department_id)
     if jurisdiction_id:
         stmt = stmt.where(Complaint.jurisdiction_id == jurisdiction_id)
+    if routing_status:
+        stmt = stmt.where(Complaint.routing_status == routing_status)
+    if office_id:
+        stmt = stmt.where(Complaint.office_id == office_id)
     if overdue:
         stmt = stmt.where(Complaint.sla_due_at < datetime.now(timezone.utc), Complaint.status.in_(OPEN_STATES))
     if q:
@@ -104,7 +111,7 @@ def complaint_detail(complaint_id: int, db: Session = Depends(get_db), user: Use
         "merged_reports": [complaint_summary(m) for m in merged],
         "evidence": [evidence_out(e) for e in c.evidence],
         "case": case_out(c.case),
-        "tasks": [task_out(t) for t in c.tasks],
+        "tasks": [{**task_out(t), **task_permissions(user, t)} for t in c.tasks],
         "agent_runs": [agent_run_out(r) for r in sorted([r for r in runs if r.run_group == latest_group], key=lambda r: r.id)],
         "agent_run_history": len({r.run_group for r in runs}),
         "approvals": [approval_out(a) for a in db.scalars(select(Approval).where(Approval.complaint_id == c.id).order_by(Approval.created_at.desc()))],
@@ -112,6 +119,7 @@ def complaint_detail(complaint_id: int, db: Session = Depends(get_db), user: Use
         "timeline": [notification_out(n) for n in db.scalars(select(Notification).where(
             Notification.complaint_id == c.id, Notification.audience == "citizen").order_by(Notification.created_at))],
         "can_manage": can_manage_complaint(user, c),
+        "can_assign": can_assign_tasks(user, c),
     }
 
 
@@ -152,9 +160,19 @@ def reanalyze(complaint_id: int, background: BackgroundTasks, db: Session = Depe
     return {"status": "started"}
 
 
+def _lead_may_use(db: Session, user: User, c: Complaint, dept: Department) -> bool:
+    """A lead may assign their own (or subordinate) bodies' departments, or a parent body's department that
+    serves this complaint's area (e.g. a district electricity department for a town complaint)."""
+    dept_chain = [j.id for j in ancestors(db, dept.jurisdiction)]
+    complaint_chain = [j.id for j in ancestors(db, c.jurisdiction)]
+    return user.jurisdiction_id in dept_chain or dept.jurisdiction_id in complaint_chain
+
+
 @router.post("/{complaint_id}/assign")
-def assign(complaint_id: int, body: AssignRequest, db: Session = Depends(get_db), user: User = Depends(manager)):
-    c = _get_for_manage(db, complaint_id, user)
+def assign(complaint_id: int, body: AssignRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    c = _load(db, complaint_id)
+    if not can_assign_tasks(user, c):
+        raise HTTPException(403, "Only the lead, an administrator or this department's officer can assign work on this complaint")
     if c.status not in ("under_review", "assigned", "in_progress", "submitted", "analyzing"):
         raise HTTPException(409, f"Cannot assign tasks to a complaint that is {c.status}")
     now = datetime.now(timezone.utc)
@@ -164,14 +182,23 @@ def assign(complaint_id: int, body: AssignRequest, db: Session = Depends(get_db)
         dept = db.get(Department, t.department_id)
         if dept is None:
             raise HTTPException(422, f"Task {i + 1}: department not found")
-        if user.role != "super_admin" and dept.jurisdiction_id != user.jurisdiction_id:
+        if user.role == "department_officer":
+            if dept.id != user.department_id:
+                raise HTTPException(403, f"Task {i + 1}: department officers can create tasks only for their own department. "
+                                         "Ask the lead to involve another department.")
+        elif user.role != "super_admin" and not _lead_may_use(db, user, c, dept):
             raise HTTPException(403, f"Task {i + 1}: department belongs to another jurisdiction")
+        if dept.id == c.department_id and c.office_id:
+            office_id = c.office_id
+        elif user.role == "department_officer" and user.office_id:
+            office_id = user.office_id
+        else:
+            office = office_for_department(db, dept.id, c.latitude, c.longitude)
+            office_id = office.id if office else None
         if t.assigned_to_id:
-            officer = db.get(User, t.assigned_to_id)
-            if officer is None or officer.department_id != dept.id:
-                raise HTTPException(422, f"Task {i + 1}: officer is not part of {dept.name}")
+            check_assignee(db, dept.id, office_id, t.assigned_to_id, f"Task {i + 1}")
         task = DepartmentTask(
-            complaint_id=c.id, department_id=dept.id, title=t.title, description=t.description, priority=t.priority,
+            complaint_id=c.id, department_id=dept.id, office_id=office_id, title=t.title, description=t.description, priority=t.priority,
             sequence=start_seq + i + 1, ai_generated=t.ai_generated, assigned_to_id=t.assigned_to_id,
             assigned_by_id=user.id, due_at=now + timedelta(hours=t.due_in_hours),
         )
@@ -191,11 +218,15 @@ def assign(complaint_id: int, body: AssignRequest, db: Session = Depends(get_db)
         c.case.reviewed_by_id, c.case.reviewed_at = user.id, now
         c.case.review_notes = body.notes
 
-    for dept_id in {t.department_id for t in created}:
-        dept_tasks = [t.title for t in created if t.department_id == dept_id]
-        notify_users(db, officers_for(db, dept_id), f"New task(s) for {c.tracking_code}", "; ".join(dept_tasks), c.id)
+    for dept_id, office_id in {(t.department_id, t.office_id) for t in created}:
+        dept_tasks = [t.title for t in created if t.department_id == dept_id and t.office_id == office_id]
+        notify_users(db, [u for u in officers_for(db, dept_id, office_id) if u.id != user.id],
+                     f"New task(s) for {c.tracking_code}", "; ".join(dept_tasks), c.id)
+    for t in created:
+        if t.assigned_to_id and t.assigned_to_id != user.id:
+            notify_users(db, [db.get(User, t.assigned_to_id)], f"Task given to you: {c.tracking_code}", t.title, c.id)
     dept_names = sorted({db.get(Department, t.department_id).name for t in created})
-    notify_citizen(db, c, "Work assigned", f"Your complaint has been assigned to: {', '.join(dept_names)}.")
+    notify_citizen(db, c, "Employee task assigned", f"Work on your complaint has been assigned to: {', '.join(dept_names)}.")
     db.commit()
     return complaint_detail(c.id, db, user)
 
@@ -247,7 +278,9 @@ def mark_duplicate(complaint_id: int, body: DuplicateRequest, db: Session = Depe
 
 @router.post("/{complaint_id}/closure/request")
 def request_closure(complaint_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    c = _get_for_view(db, complaint_id, user)
+    c = _load(db, complaint_id)
+    if not can_assign_tasks(user, c):
+        raise HTTPException(403, "Only the department officer, the lead or an administrator can ask for closure")
     if c.status not in ("assigned", "in_progress"):
         raise HTTPException(409, "Closure can be requested only while work is assigned or in progress")
     open_tasks = [t for t in c.tasks if t.status not in ("completed", "cancelled")]

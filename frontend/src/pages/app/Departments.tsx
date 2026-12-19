@@ -44,6 +44,7 @@ export default function Departments() {
                       <div className="font-medium text-slate-900">{d.name}</div>
                       <div className="font-mono text-xs text-blue-700">{d.code}</div>
                     </div>
+                    <Link to={`/app/department/${d.id}`} className="whitespace-nowrap text-sm text-blue-600 hover:underline">Dashboard</Link>
                   </div>
                   <div className="mt-4 grid grid-cols-3 gap-2 text-center">
                     <Stat label="Open complaints" value={d.stats.complaints_open} />

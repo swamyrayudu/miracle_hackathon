@@ -41,6 +41,7 @@ DEPARTMENTS = [
     ("WS", "water", "Water Supply"),
     ("EL", "electricity", "Electricity & Street Lighting"),
     ("SN", "sanitation", "Sanitation & Public Health"),
+    ("DR", "drainage", "Drainage & Sewerage"),
     ("TP", "construction", "Town Planning & Construction"),
     ("PS", "public_services", "Public Services"),
 ]
@@ -72,7 +73,7 @@ SAMPLES = [
     ("PTP", "water", "", "Water tank leaking near the temple in Pithapuram.", (0.002, -0.001), 22, "in_progress"),
     ("KKD", "roads", "", "Speed breaker broken near the hospital causing traffic issues.", (0.005, 0.004), 30, "in_progress"),
 ]
-COLORS = {"roads": (90, 90, 90), "water": (40, 110, 200), "electricity": (230, 170, 20), "sanitation": (100, 140, 60),
+COLORS = {"roads": (90, 90, 90), "water": (40, 110, 200), "electricity": (230, 170, 20), "sanitation": (100, 140, 60), "drainage": (60, 120, 120),
           "construction": (170, 100, 60), "public_services": (120, 80, 160), None: (100, 100, 120)}
 
 
@@ -112,7 +113,45 @@ def seed_organisation(db) -> dict:
                         designation=f"Assistant Engineer, {dname}", jurisdiction_id=j.id, department_id=d.id,
                         password_hash=hash_password(DEMO_PASSWORD)))
     db.commit()
+    seed_department_teams(db)
     return jurs
+
+
+TEAM_CATEGORIES = ("electricity", "water", "sanitation", "roads", "drainage")
+FIELD_NAMES = ["Ravi Teja", "Suresh Babu", "Lakshmi Prasanna", "Naga Raju", "Durga Rao", "Padma Kumari",
+               "Satish Varma", "Anil Kumar", "Bhavani Devi", "Kiran Kumar", "Srinivas Rao", "Mounika"]
+
+
+def seed_department_teams(db, town_code: str = "KKD", give_tasks: bool = False) -> list[str]:
+    """Sample supervisor + two field staff for each main department of one town. Safe to run again."""
+    from sqlalchemy import select as _select
+    from .models import DepartmentTask
+    town = db.scalar(_select(Jurisdiction).where(Jurisdiction.code == town_code))
+    if town is None:
+        return []
+    names = iter(FIELD_NAMES * 4)
+    created = []
+    for d in db.scalars(_select(Department).where(Department.jurisdiction_id == town.id,
+                                                  Department.category.in_(TEAM_CATEGORIES)).order_by(Department.code)).all():
+        suffix = d.code.split("-", 1)[-1].lower()
+        accounts = [("supervisor", f"sup.{suffix}.{town.name.lower()}@grievance.gov.in", "Supervisor"),
+                    ("field_staff", f"field1.{suffix}.{town.name.lower()}@grievance.gov.in", "Field Technician"),
+                    ("field_staff", f"field2.{suffix}.{town.name.lower()}@grievance.gov.in", "Field Technician")]
+        for role, email, title in accounts:
+            if db.scalar(_select(User).where(User.email == email)):
+                continue
+            db.add(User(email=email, full_name=next(names), role=role, designation=f"{title}, {d.name}",
+                        jurisdiction_id=town.id, department_id=d.id, password_hash=hash_password(DEMO_PASSWORD)))
+            created.append(email)
+        db.flush()
+        if give_tasks:  # sample data: hand a couple of unassigned open tasks to the first field staff member
+            field1 = db.scalar(_select(User).where(User.email == accounts[1][1]))
+            for t in db.scalars(_select(DepartmentTask).where(
+                    DepartmentTask.department_id == d.id, DepartmentTask.assigned_to_id.is_(None),
+                    DepartmentTask.status.in_(("pending", "in_progress", "blocked"))).limit(2)).all():
+                t.assigned_to_id = field1.id
+    db.commit()
+    return created
 
 
 def seed_complaints(jurs: dict) -> None:
@@ -244,7 +283,18 @@ def main() -> None:
     parser.add_argument("--reset", action="store_true", help="drop all tables and re-seed")
     parser.add_argument("--with-llm", action="store_true", help="use the configured LLM while seeding")
     parser.add_argument("--no-complaints", action="store_true", help="only create jurisdictions, departments and users")
+    parser.add_argument("--teams", action="store_true",
+                        help="add sample supervisor and field staff accounts to an existing database, then stop")
     args = parser.parse_args()
+
+    if args.teams:
+        init_db()
+        with SessionLocal() as db:
+            created = seed_department_teams(db, give_tasks=True)
+        print(f"Added {len(created)} sample staff accounts (password {DEMO_PASSWORD}):")
+        for e in created:
+            print("  ", e)
+        return
 
     if not args.with_llm:  # keep seeding fast and free
         settings.llm_base_url = ""
@@ -268,6 +318,8 @@ def main() -> None:
     print(f"\nDone. Admin login: admin@grievance.gov.in / {ADMIN_PASSWORD}")
     print(f"Kakinada lead: lead.kakinada@grievance.gov.in / {DEMO_PASSWORD}")
     print(f"Kakinada roads officer: rd.kakinada@grievance.gov.in / {DEMO_PASSWORD}")
+    print(f"Kakinada electricity supervisor: sup.el.kakinada@grievance.gov.in / {DEMO_PASSWORD}")
+    print(f"Kakinada electricity field staff: field1.el.kakinada@grievance.gov.in / {DEMO_PASSWORD}")
 
 
 if __name__ == "__main__":

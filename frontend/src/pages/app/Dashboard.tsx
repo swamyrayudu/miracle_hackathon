@@ -29,7 +29,8 @@ export default function Dashboard() {
   if (stats.error || !stats.data) return <ErrorBox message={stats.error ?? 'No data'} onRetry={() => stats.reload()} />
   const s = stats.data
   const t = s.totals
-  const center: [number, number] | undefined = user?.jurisdiction ? [user.jurisdiction.center_lat, user.jurisdiction.center_lng] : undefined
+  const j = user?.jurisdiction
+  const center: [number, number] | undefined = j && j.center_lat !== null && j.center_lng !== null ? [j.center_lat, j.center_lng] : undefined
   const scopeName = user?.department?.name ?? user?.jurisdiction?.name ?? 'All jurisdictions'
 
   return (

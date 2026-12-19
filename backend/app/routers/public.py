@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from ..ai.graph import run_pipeline
 from ..database import get_db
 from ..models import CATEGORIES, CATEGORY_LABELS, Complaint, Evidence, Jurisdiction, Notification
-from ..schemas import evidence_out, iso, jurisdiction_out
+from ..schemas import office_out, evidence_out, iso, jurisdiction_out
 from ..services import storage
 from ..services.geo import read_exif, valid_coords
 from ..services.notify import notify_citizen
@@ -166,13 +166,53 @@ def track_complaint(tracking_code: str, phone: str, db: Session = Depends(get_db
         "jurisdiction": c.jurisdiction.name if c.jurisdiction else None,
         "department": c.department.name if c.department else None,
         "department_code": c.department.code if c.department else None,
+        "office": office_out(c.office, public=True),
+        "area": {k: v for k, v in (c.location_info or {}).items() if k in ("district", "municipality", "mandal", "ward", "village")},
+        "progress": progress_steps(c, timeline),
         "latitude": c.latitude, "longitude": c.longitude, "address": c.address, "landmark": c.landmark,
         "created_at": iso(c.created_at), "updated_at": iso(c.updated_at), "sla_due_at": iso(c.sla_due_at),
         "closed_at": iso(c.closed_at),
         "duplicate_of": c.duplicate_of.tracking_code if c.duplicate_of else None,
         "ai_summary": case.summary if case else None,
         "evidence": [evidence_out(e) for e in c.evidence if e.kind in ("photo", "completion_photo")],
-        "tasks": [{"title": t.title, "department": t.department.name, "status": t.status, "due_at": iso(t.due_at),
-                   "completed_at": iso(t.completed_at)} for t in c.tasks],
+        # No employee names, phone numbers or internal notes are exposed to the public.
+        "tasks": [{"title": t.title, "department": t.department.name, "office": t.office.name if t.office else None,
+                   "status": t.status, "due_at": iso(t.due_at), "completed_at": iso(t.completed_at)}
+                  for t in c.tasks if t.status != "cancelled"],
         "timeline": [{"title": n.title, "message": n.message, "created_at": iso(n.created_at)} for n in timeline],
     }
+
+
+def _first(timeline, *titles):
+    return next((iso(n.created_at) for n in timeline if n.title in titles), None)
+
+
+def progress_steps(c: Complaint, timeline) -> list[dict]:
+    """The eight citizen-facing milestones, worked out from the one central complaint record."""
+    tasks = [t for t in c.tasks if t.status != "cancelled"]
+    started = [t.started_at for t in tasks if t.started_at] or [t.updated_at for t in tasks if t.status in ("in_progress", "completed")]
+    all_done = bool(tasks) and all(t.status == "completed" for t in tasks)
+    done_at = max((t.completed_at for t in tasks if t.completed_at), default=None)
+    closed = c.status == "closed"
+    verifying = c.status == "pending_closure"
+    case_at = c.case.created_at if c.case else None
+    first_task_at = iso(min((t.created_at for t in tasks), default=None))
+    steps = [
+        ("received", "Complaint received", True, iso(c.created_at)),
+        ("department", "Department identified", c.department_id is not None,
+         _first(timeline, "Department identified", "Complaint analysed") or iso(case_at)),
+        # department-wide complaints (no office service areas set up yet) count the office step once work is handed out
+        ("office", "Office assigned", c.office_id is not None or bool(tasks),
+         _first(timeline, "Office assigned") or first_task_at),
+        ("task", "Employee task assigned", bool(tasks), first_task_at),
+        ("started", "Work started", bool(started) or all_done or verifying or closed, iso(min(started, default=None))),
+        ("completed", "Work completed", all_done or verifying or closed, iso(done_at)),
+        ("verification", "Verification", verifying or closed, _first(timeline, "Work completed")),
+        ("resolved", "Complaint resolved", closed, iso(c.closed_at)),
+    ]
+    out = [{"key": k, "label": label, "done": bool(done), "at": at if done else None} for k, label, done, at in steps]
+    if c.status not in ("rejected", "duplicate"):
+        nxt = next((s for s in out if not s["done"]), None)
+        if nxt:
+            nxt["current"] = True
+    return out

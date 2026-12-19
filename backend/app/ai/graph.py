@@ -16,9 +16,10 @@ from typing import Annotated, Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from ..database import SessionLocal
-from ..models import CATEGORY_LABELS, SLA_HOURS_BY_PRIORITY, AgentRun, Complaint, InvestigationCase, SLARecord
+from ..models import (CATEGORY_LABELS, SLA_HOURS_BY_PRIORITY, AgentRun, Complaint, Department, InvestigationCase, Office,
+                      SLARecord)
 from ..services import storage
-from ..services.notify import leads_for, notify_citizen, notify_users, officers_for
+from ..services.notify import admins, leads_for, notify_citizen, notify_users, officers_for
 from . import agents as A
 from . import vectorstore
 
@@ -74,7 +75,12 @@ def report_node(state: dict) -> tuple[dict, str, str]:
         parts.append(f"Possible duplicate of {dup['duplicate_of_code']}.")
     if hist.get("recurring_issue"):
         parts.append("Recurring problem in this area.")
-    parts.append(f"Routed to {dept.get('department_name') or 'administrator for manual routing'}.")
+    if dept.get("office_name"):
+        parts.append(f"Routed to {dept['office_name']} ({dept.get('department_name')}) by service area.")
+    elif dept.get("department_name"):
+        parts.append(f"Routed to {dept['department_name']}.")
+    else:
+        parts.append("Sent to the state administrator for manual routing: " + (dept.get("rationale") or "office not identified."))
     summary = " ".join(parts)
 
     report = {
@@ -108,8 +114,14 @@ def report_node(state: dict) -> tuple[dict, str, str]:
             c.address = intake["resolved_address"]
         if not c.title:
             c.title = _make_title(vi, ta, runs, c.description, category)
-        c.jurisdiction_id = rt.get("jurisdiction_id")
-        c.department_id = dept.get("department_id")
+        c.location_info = rt.get("location_info") or {}
+        routed_before = (c.office_id, c.department_id)
+        if c.routing_status != "admin":  # never undo a manual routing decision by the administrator
+            c.routing_status = dept.get("routing_status") or "manual_review"
+            c.office_id = dept.get("office_id")
+            c.department_id = dept.get("department_id")
+            # the complaint belongs to the place where it is; the handling department may sit higher up (e.g. district)
+            c.jurisdiction_id = rt.get("jurisdiction_id") or dept.get("jurisdiction_id")
         c.ai_status, c.ai_error = "completed", ""
         if first_run:
             c.status = "under_review"
@@ -124,12 +136,22 @@ def report_node(state: dict) -> tuple[dict, str, str]:
         db.flush()
         db.query(AgentRun).filter(AgentRun.run_group == state["run_group"]).update({"case_id": case.id})
 
-        if first_run:
-            notify_citizen(db, c, "Complaint analysed",
-                           plan.get("citizen_message") or f"Your complaint was reviewed by our system and routed to {dept.get('department_name') or 'the administrator'}.")
-            targets = leads_for(db, c.jurisdiction_id) + officers_for(db, c.department_id)
-            notify_users(db, targets, f"New {priority} complaint {c.tracking_code}",
-                         f"{summary[:300]}", c.id)
+        if first_run or routed_before != (c.office_id, c.department_id):
+            if c.department_id:
+                d_obj = db.get(Department, c.department_id)
+                o_obj = db.get(Office, c.office_id) if c.office_id else None
+                notify_citizen(db, c, "Department identified",
+                               f"Your complaint was identified as {CATEGORY_LABELS.get(category or '', 'a civic')} issue and sent to the "
+                               f"{d_obj.name} department.")
+                if o_obj:
+                    notify_citizen(db, c, "Office assigned", f"{o_obj.name} is responsible for your area and will handle it.")
+                targets = leads_for(db, c.jurisdiction_id) + officers_for(db, c.department_id, c.office_id)
+                notify_users(db, targets, f"New {priority} complaint {c.tracking_code}", f"{summary[:300]}", c.id)
+            else:
+                notify_citizen(db, c, "Complaint analysed",
+                               "Your complaint is being checked by an administrator to find the responsible office.")
+                notify_users(db, admins(db), f"Manual routing needed: {c.tracking_code}",
+                             (dept.get("rationale") or "The responsible office could not be identified.")[:300], c.id)
         db.commit()
 
         vectorstore.upsert_complaint(c.id, vectorstore.complaint_document({

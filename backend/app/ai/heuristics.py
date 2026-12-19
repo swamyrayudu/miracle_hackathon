@@ -9,8 +9,10 @@ KEYWORDS: dict[str, list[str]] = {
               "contaminated", "muddy water", "no water", "borewell", "నీరు", "నీళ్లు", "కుళాయి", "పైపు"],
     "electricity": ["electric", "electricity", "power", "current", "street light", "streetlight", "lamp", "pole",
                     "wire", "transformer", "voltage", "outage", "shock", "spark", "కరెంట్", "విద్యుత్", "లైట్", "స్తంభం"],
-    "sanitation": ["garbage", "trash", "waste", "dump", "drain", "drainage", "sewage", "sewer", "gutter", "smell",
-                   "mosquito", "toilet", "clean", "dustbin", "overflow", "చెత్త", "డ్రైనేజ్", "మురుగు", "కాలువ"],
+    "sanitation": ["garbage", "trash", "waste", "dump", "smell", "mosquito", "toilet", "clean", "dustbin", "sweeping",
+                   "dead animal", "చెత్త"],
+    "drainage": ["drain", "drainage", "sewage", "sewer", "gutter", "overflow", "manhole", "stagnant", "waterlogging",
+                 "water logging", "nala", "canal", "డ్రైనేజ్", "మురుగు", "కాలువ"],
     "construction": ["construction", "building", "illegal", "encroachment", "debris", "unsafe structure", "collapse",
                      "permit", "wall", "compound", "నిర్మాణం", "ఆక్రమణ"],
     "public_services": ["park", "bus stop", "school", "hospital", "public toilet", "stray", "dog", "cattle",
@@ -47,7 +49,7 @@ def urgency_signals(text: str) -> list[str]:
 
 
 def priority_from(category: str | None, urgency: list[str], visual_severity: str | None, report_count: int) -> str:
-    score = {"electricity": 2, "water": 2, "sanitation": 2, "roads": 1, "construction": 1, "public_services": 0}.get(category or "", 0)
+    score = {"electricity": 2, "water": 2, "sanitation": 2, "drainage": 2, "roads": 1, "construction": 1, "public_services": 0}.get(category or "", 0)
     score += min(len(urgency), 3) * 2
     score += {"critical": 4, "high": 3, "medium": 1}.get(visual_severity or "", 0)
     score += min(report_count, 5)
@@ -69,6 +71,8 @@ EVALUATION_BASE = {
                         resources=["Lineman team", "Ladder/bucket truck", "Replacement lamps or cable"]),
     "sanitation": dict(severity=55, people=600, effort_hours=8, cost=(2_000, 30_000), risks=["Disease vectors (mosquitoes)", "Foul smell"],
                        resources=["Sanitation workers", "Garbage vehicle", "Drain cleaning equipment"]),
+    "drainage": dict(severity=60, people=500, effort_hours=10, cost=(3_000, 50_000), risks=["Sewage entering homes", "Waterborne disease"],
+                     resources=["Drain cleaning crew", "Desilting machine / jetting vehicle", "Disinfectant"]),
     "construction": dict(severity=45, people=100, effort_hours=24, cost=(0, 20_000), risks=["Structural safety", "Encroachment of public land"],
                          resources=["Town planning inspector", "Notice issuance"]),
     "public_services": dict(severity=35, people=200, effort_hours=8, cost=(1_000, 20_000), risks=["Public inconvenience"],
@@ -98,6 +102,11 @@ PLAN_TEMPLATES: dict[str, list[tuple[str, str, int, list[int]]]] = {
         ("Inspect site and assess garbage / drainage condition", "sanitation", 12, []),
         ("Clear garbage / de-silt drain and disinfect", "sanitation", 24, [0]),
         ("Anti-larval spraying and regular pickup schedule", "sanitation", 48, [1]),
+    ],
+    "drainage": [
+        ("Inspect drain / manhole and locate the blockage", "drainage", 12, []),
+        ("De-silt or jet-clean the drain and clear the overflow", "drainage", 24, [0]),
+        ("Disinfect the area and spray anti-larval treatment", "sanitation", 24, [1]),
     ],
     "construction": [
         ("Field verification by town planning inspector", "construction", 48, []),

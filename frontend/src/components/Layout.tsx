@@ -1,21 +1,30 @@
 import {
-  AlarmClock, Bell, Bot, Building2, ClipboardList, FileWarning, Landmark, LayoutDashboard, LogOut, Menu, X,
+  AlarmClock, Bell, Bot, Building2, ClipboardCheck, ClipboardList, FileWarning, Gauge, Landmark, LayoutDashboard, LogOut,
+  MapPinned, Menu, UserCog, X,
 } from 'lucide-react'
 import { Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { ROLE_LABELS } from '../lib/format'
+import { ROLE_LABELS, homePath } from '../lib/format'
+import type { Role } from '../lib/types'
 import { Spinner } from './ui'
 
-const NAV = [
-  { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/app/complaints', label: 'Complaints', icon: FileWarning },
-  { to: '/app/tasks', label: 'Department Tasks', icon: ClipboardList },
-  { to: '/app/overdue', label: 'SLA & Overdue', icon: AlarmClock },
-  { to: '/app/departments', label: 'Departments', icon: Building2 },
-  { to: '/app/agents', label: 'AI Agents', icon: Bot },
-  { to: '/app/notifications', label: 'Notifications', icon: Bell },
+const ALL: Role[] = ['super_admin', 'jurisdiction_lead', 'department_officer', 'supervisor', 'field_staff']
+const OVERSIGHT: Role[] = ['super_admin', 'jurisdiction_lead']
+const DEPT: Role[] = ['department_officer', 'supervisor']
+const NAV: { to: string; label: string; icon: typeof Bell; end?: boolean; roles: Role[] }[] = [
+  { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true, roles: OVERSIGHT },
+  { to: '/app/department', label: 'Department dashboard', icon: Gauge, roles: DEPT },
+  { to: '/app/my-tasks', label: 'My tasks', icon: ClipboardCheck, roles: ['field_staff', 'department_officer'] },
+  { to: '/app/complaints', label: 'Complaints', icon: FileWarning, roles: [...OVERSIGHT, ...DEPT] },
+  { to: '/app/tasks', label: 'Department Tasks', icon: ClipboardList, roles: [...OVERSIGHT, ...DEPT] },
+  { to: '/app/overdue', label: 'SLA & Overdue', icon: AlarmClock, roles: [...OVERSIGHT, ...DEPT] },
+  { to: '/app/departments', label: 'Departments', icon: Building2, roles: OVERSIGHT },
+  { to: '/app/locations', label: 'Locations & Offices', icon: MapPinned, roles: ['super_admin'] },
+  { to: '/app/users', label: 'Users & Access', icon: UserCog, roles: ['super_admin'] },
+  { to: '/app/agents', label: 'AI Agents', icon: Bot, roles: OVERSIGHT },
+  { to: '/app/notifications', label: 'Notifications', icon: Bell, roles: ALL },
 ]
 
 export default function Layout() {
@@ -34,11 +43,11 @@ export default function Layout() {
     return () => { alive = false; clearInterval(t) }
   }, [location.pathname])
 
-  const scope = user?.department?.name ?? (user?.jurisdiction ? `${user.jurisdiction.name} ${user.jurisdiction.body_type}` : 'All jurisdictions')
+  const scope = user?.office?.name ?? user?.department?.name ?? (user?.jurisdiction ? `${user.jurisdiction.name} ${user.jurisdiction.body_type}` : 'All jurisdictions')
 
   const sidebar = (
     <div className="flex h-full flex-col">
-      <Link to="/app" className="flex items-center gap-3 border-b border-slate-100 px-5 py-4">
+      <Link to={homePath(user?.role)} className="flex items-center gap-3 border-b border-slate-100 px-5 py-4">
         <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white"><Landmark className="h-5 w-5" /></div>
         <div>
           <div className="text-sm font-semibold leading-tight text-slate-900">Grievance Portal</div>
@@ -51,7 +60,7 @@ export default function Layout() {
         {user?.department && <div className="font-mono text-[11px] text-blue-600">{user.department.code}</div>}
       </div>
       <nav className="mt-3 flex-1 space-y-1 px-3">
-        {NAV.map(({ to, label, icon: Icon, end }) => (
+        {NAV.filter((n) => user && n.roles.includes(user.role)).map(({ to, label, icon: Icon, end }) => (
           <NavLink key={to} to={to} end={end}
             className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
               isActive ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}>

@@ -69,6 +69,19 @@ export const api = {
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, { body }),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),
   upload: <T>(path: string, form: FormData) => request<T>('POST', path, { form }),
+  delete: <T>(path: string) => request<T>('DELETE', path),
+  /** Download a protected file (e.g. an Excel template) and hand it to the browser. */
+  download: async (path: string, filename: string) => {
+    const token = tokenStore.get()
+    const res = await fetch(buildUrl(path), { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    if (!res.ok) throw new ApiError(res.status, `Download failed (${res.status})`)
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  },
 }
 
 export function errorMessage(e: unknown): string {

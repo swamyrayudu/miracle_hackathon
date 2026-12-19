@@ -1,6 +1,8 @@
 """Database tables.
 
-Hierarchy:  Jurisdiction (e.g. Kakinada, Korangi)  ->  Departments (Roads, Water, ...)  ->  Officers.
+Hierarchy:  Jurisdiction (district, municipal corporation, municipality, mandal; nested with parent_id)
+            ->  Departments (Roads, Water, ...)  ->  Offices (location + official service-area boundary)  ->  Officers.
+Wards and villages are AdminAreas inside a jurisdiction. Boundaries are GeoJSON Polygon / MultiPolygon geometries.
 Citizens do NOT have accounts: complaints are filed through the public link and tracked by code + phone.
 AI output (InvestigationCase, AgentRun) is kept separate from official decisions (DepartmentTask, Approval).
 """
@@ -17,6 +19,8 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+# Note: departments are no longer unique per (jurisdiction, category): a district can have several road
+# departments (R&B, Panchayat Raj, municipal engineering); offices and their service areas decide routing.
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,18 +34,29 @@ def utcnow() -> datetime:
 
 
 # ---- enumerations (stored as strings for portability) ------------------------
-CATEGORIES = ["roads", "water", "electricity", "sanitation", "construction", "public_services"]
+CATEGORIES = ["roads", "water", "electricity", "sanitation", "drainage", "construction", "public_services"]
 CATEGORY_LABELS = {
     "roads": "Roads",
     "water": "Water Supply",
     "electricity": "Electricity",
     "sanitation": "Sanitation",
+    "drainage": "Drainage",
     "construction": "Construction & Town Planning",
-    "public_services": "Public Services",
+    "public_services": "Other / Public Services",
 }
 PRIORITIES = ["low", "medium", "high", "critical"]
 SLA_HOURS_BY_PRIORITY = {"critical": 24, "high": 72, "medium": 168, "low": 336}
-ROLES = ["super_admin", "jurisdiction_lead", "department_officer"]
+ROLES = ["super_admin", "jurisdiction_lead", "department_officer", "supervisor", "field_staff"]
+# Roles that belong to one department (and optionally one office of it).
+DEPT_ROLES = ("department_officer", "supervisor", "field_staff")
+# Roles a department task can be given to.
+ASSIGNABLE_ROLES = ("department_officer", "field_staff")
+# When no routing-enabled office exists for a category, offices of these categories may take it.
+CATEGORY_FALLBACK = {"drainage": ["sanitation"], "sanitation": ["drainage"]}
+JURISDICTION_KINDS = {  # body_type -> level used when describing a location
+    "District": "district", "Mandal": "mandal", "Revenue Division": "district",
+}
+ROUTING_STATUSES = ["office", "department", "manual_review", "admin"]
 COMPLAINT_STATUSES = [
     "submitted",      # just filed
     "analyzing",      # AI agents running
@@ -68,17 +83,21 @@ class Jurisdiction(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(120))
     district: Mapped[str] = mapped_column(String(120), default="")
     body_type: Mapped[str] = mapped_column(String(60), default="Municipal Corporation")
-    center_lat: Mapped[float] = mapped_column(Float)
-    center_lng: Mapped[float] = mapped_column(Float)
+    # Centre and radius are optional: bodies imported from Excel have none until the admin places them.
+    center_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    center_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
     radius_km: Mapped[float] = mapped_column(Float, default=8.0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("jurisdictions.id", ondelete="SET NULL"), index=True)
+    boundary: Mapped[dict | None] = mapped_column(JSONType, nullable=True)  # official boundary (GeoJSON geometry)
+    source: Mapped[str] = mapped_column(String(16), default="seed")  # seed | excel | map
 
     departments: Mapped[list["Department"]] = relationship(back_populates="jurisdiction", order_by="Department.code")
+    parent: Mapped["Jurisdiction | None"] = relationship(remote_side="Jurisdiction.id")
 
 
 class Department(TimestampMixin, Base):
     __tablename__ = "departments"
-    __table_args__ = (UniqueConstraint("jurisdiction_id", "category", name="uq_department_jurisdiction_category"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     jurisdiction_id: Mapped[int] = mapped_column(ForeignKey("jurisdictions.id", ondelete="CASCADE"), index=True)
@@ -88,8 +107,53 @@ class Department(TimestampMixin, Base):
     head_name: Mapped[str] = mapped_column(String(120), default="")
     contact_phone: Mapped[str] = mapped_column(String(32), default="")
     contact_email: Mapped[str] = mapped_column(String(160), default="")
+    source: Mapped[str] = mapped_column(String(16), default="seed")
 
     jurisdiction: Mapped[Jurisdiction] = relationship(back_populates="departments")
+    offices: Mapped[list["Office"]] = relationship(back_populates="department", order_by="Office.name")
+
+
+class AdminArea(TimestampMixin, Base):
+    """Ward (inside a municipality) or village (inside a mandal). Used to describe where a complaint is."""
+
+    __tablename__ = "admin_areas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), default="ward", index=True)  # ward | village
+    name: Mapped[str] = mapped_column(String(160))
+    code: Mapped[str] = mapped_column(String(40), default="")
+    jurisdiction_id: Mapped[int | None] = mapped_column(ForeignKey("jurisdictions.id", ondelete="CASCADE"), index=True)
+    boundary: Mapped[dict | None] = mapped_column(JSONType, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="excel")
+
+    jurisdiction: Mapped[Jurisdiction | None] = relationship()
+
+
+class Office(TimestampMixin, Base):
+    """A department office (e.g. an electricity section office). Complaints whose location falls inside its
+    service area are routed to it - but only once the admin has verified its location and enabled routing."""
+
+    __tablename__ = "offices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(40), default="")
+    name: Mapped[str] = mapped_column(String(200))
+    address: Mapped[str] = mapped_column(String(400), default="")
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    email: Mapped[str] = mapped_column(String(160), default="")
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+    service_area: Mapped[dict | None] = mapped_column(JSONType, nullable=True)  # GeoJSON Polygon / MultiPolygon
+    area_id: Mapped[int | None] = mapped_column(ForeignKey("admin_areas.id", ondelete="SET NULL"), index=True)
+    location_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    routing_enabled: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(16), default="map")  # excel | map
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    department: Mapped[Department] = relationship(back_populates="offices")
+    area: Mapped[AdminArea | None] = relationship()
 
 
 class User(TimestampMixin, Base):
@@ -104,11 +168,14 @@ class User(TimestampMixin, Base):
     designation: Mapped[str] = mapped_column(String(120), default="")
     jurisdiction_id: Mapped[int | None] = mapped_column(ForeignKey("jurisdictions.id", ondelete="SET NULL"), index=True)
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id", ondelete="SET NULL"), index=True)
+    # Officers tied to an office only see that office's complaints; without one they see the whole department.
+    office_id: Mapped[int | None] = mapped_column(ForeignKey("offices.id", ondelete="SET NULL"), index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     jurisdiction: Mapped[Jurisdiction | None] = relationship()
     department: Mapped[Department | None] = relationship()
+    office: Mapped[Office | None] = relationship()
 
 
 class Complaint(TimestampMixin, Base):
@@ -142,6 +209,11 @@ class Complaint(TimestampMixin, Base):
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id", ondelete="SET NULL"), index=True)
     duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("complaints.id", ondelete="SET NULL"), index=True)
     duplicate_count: Mapped[int] = mapped_column(Integer, default=0)  # how many reports were merged into this one
+    office_id: Mapped[int | None] = mapped_column(ForeignKey("offices.id", ondelete="SET NULL"), index=True)
+    # office = matched a service area; department = department-level (office routing not set up yet);
+    # manual_review = waiting for the state administrator; admin = routed by hand
+    routing_status: Mapped[str] = mapped_column(String(24), default="", index=True)
+    location_info: Mapped[dict] = mapped_column(JSONType, default=dict)  # district / municipality / mandal / ward names
 
     # AI processing state
     ai_status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | processing | completed | failed
@@ -155,6 +227,7 @@ class Complaint(TimestampMixin, Base):
 
     jurisdiction: Mapped[Jurisdiction | None] = relationship()
     department: Mapped[Department | None] = relationship()
+    office: Mapped[Office | None] = relationship()
     duplicate_of: Mapped["Complaint | None"] = relationship(remote_side="Complaint.id")
     evidence: Mapped[list["Evidence"]] = relationship(back_populates="complaint", order_by="Evidence.id", cascade="all, delete-orphan")
     case: Mapped["InvestigationCase | None"] = relationship(back_populates="complaint", uselist=False, cascade="all, delete-orphan")
@@ -236,6 +309,7 @@ class DepartmentTask(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     complaint_id: Mapped[int] = mapped_column(ForeignKey("complaints.id", ondelete="CASCADE"), index=True)
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="RESTRICT"), index=True)
+    office_id: Mapped[int | None] = mapped_column(ForeignKey("offices.id", ondelete="SET NULL"), index=True)
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
@@ -252,6 +326,7 @@ class DepartmentTask(TimestampMixin, Base):
 
     complaint: Mapped[Complaint] = relationship(back_populates="tasks")
     department: Mapped[Department] = relationship()
+    office: Mapped[Office | None] = relationship()
     assigned_to: Mapped[User | None] = relationship(foreign_keys=[assigned_to_id])
     assigned_by: Mapped[User | None] = relationship(foreign_keys=[assigned_by_id])
     dependencies: Mapped[list["TaskDependency"]] = relationship(

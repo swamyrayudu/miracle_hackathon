@@ -9,9 +9,10 @@ from sqlalchemy.orm import Session, selectinload
 from ..database import get_db
 from ..models import Complaint, DepartmentTask, Evidence, User
 from ..schemas import TaskUpdate, complaint_summary, evidence_out, task_out
-from ..security import get_current_user
+from ..security import (can_reassign_task, can_update_task, check_assignee, get_current_user, in_jurisdiction_tree,
+                        officer_task_filter, task_permissions)
 from ..services import storage
-from ..services.notify import notify_citizen
+from ..services.notify import notify_citizen, notify_users
 from .complaints import _create_closure_request
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
@@ -21,16 +22,9 @@ def _scoped(stmt, user: User):
     if user.role == "super_admin":
         return stmt
     if user.role == "jurisdiction_lead":
-        return stmt.join(Complaint, Complaint.id == DepartmentTask.complaint_id).where(Complaint.jurisdiction_id == user.jurisdiction_id)
-    return stmt.where(DepartmentTask.department_id == user.department_id)
-
-
-def _can_edit(user: User, task: DepartmentTask) -> bool:
-    if user.role == "super_admin":
-        return True
-    if user.role == "jurisdiction_lead":
-        return task.complaint.jurisdiction_id == user.jurisdiction_id
-    return task.department_id == user.department_id
+        return stmt.join(Complaint, Complaint.id == DepartmentTask.complaint_id).where(
+            in_jurisdiction_tree(Complaint.jurisdiction_id, user.jurisdiction_id))
+    return stmt.where(officer_task_filter(user))
 
 
 @router.get("")
@@ -53,7 +47,7 @@ def list_tasks(status: str | None = None, department_id: int | None = None, comp
     out = []
     for t in rows:
         due = t.due_at if (t.due_at is None or t.due_at.tzinfo) else t.due_at.replace(tzinfo=timezone.utc)
-        out.append({**task_out(t), "complaint": complaint_summary(t.complaint),
+        out.append({**task_out(t), **task_permissions(user, t), "complaint": complaint_summary(t.complaint),
                     "is_overdue": bool(due and due < now and t.status not in ("completed", "cancelled"))})
     return out
 
@@ -63,24 +57,30 @@ def update_task(task_id: int, body: TaskUpdate, db: Session = Depends(get_db), u
     task = db.get(DepartmentTask, task_id)
     if task is None:
         raise HTTPException(404, "Task not found")
-    if not _can_edit(user, task):
-        raise HTTPException(403, "This task belongs to another department")
+    reassigning = body.assigned_to_id is not None
+    cancelling = body.status == "cancelled"
+    if (reassigning or cancelling) and not can_reassign_task(user, task):
+        raise HTTPException(403, "Only the department officer or the lead can give a task to someone or cancel it")
+    if (body.status or body.completion_notes is not None) and not can_update_task(user, task):
+        raise HTTPException(403, "You can only update tasks given to you or your department" if user.role != "supervisor"
+                            else "Supervisors can monitor tasks but not change them")
     c = task.complaint
     if c.status in ("closed", "rejected", "duplicate"):
         raise HTTPException(409, f"Complaint is {c.status}; tasks can no longer change")
     now = datetime.now(timezone.utc)
 
-    if body.assigned_to_id is not None:
-        officer = db.get(User, body.assigned_to_id)
-        if officer is None or officer.department_id != task.department_id:
-            raise HTTPException(422, "Officer must belong to the task's department")
-        task.assigned_to_id = officer.id
+    if reassigning:
+        if body.assigned_to_id == 0:
+            task.assigned_to_id = None
+        elif body.assigned_to_id != task.assigned_to_id:
+            assignee = check_assignee(db, task.department_id, task.office_id, body.assigned_to_id)
+            task.assigned_to_id = assignee.id
+            if assignee.id != user.id:
+                notify_users(db, [assignee], f"Task given to you: {c.tracking_code}", task.title, c.id)
     if body.completion_notes is not None:
         task.completion_notes = body.completion_notes
 
     if body.status and body.status != task.status:
-        if body.status == "cancelled" and user.role == "department_officer":
-            raise HTTPException(403, "Only the jurisdiction lead can cancel a task")
         if body.status in ("in_progress", "completed"):
             blocking = [d.depends_on for d in task.dependencies if d.depends_on.status not in ("completed", "cancelled")]
             if blocking:
@@ -104,7 +104,7 @@ def update_task(task_id: int, body: TaskUpdate, db: Session = Depends(get_db), u
         _create_closure_request(db, c, user, "All department tasks completed")
     db.commit()
     db.refresh(task)
-    return task_out(task)
+    return {**task_out(task), **task_permissions(user, task)}
 
 
 @router.post("/{task_id}/evidence", status_code=201)
@@ -113,8 +113,8 @@ async def upload_completion_photo(task_id: int, photo: UploadFile = File(...), d
     task = db.get(DepartmentTask, task_id)
     if task is None:
         raise HTTPException(404, "Task not found")
-    if not _can_edit(user, task):
-        raise HTTPException(403, "This task belongs to another department")
+    if not can_update_task(user, task):
+        raise HTTPException(403, "You can only add photos to tasks given to you or your department")
     raw, _ = await storage.read_upload(photo, storage.IMAGE_TYPES)
     data = storage.normalize_image(raw)
     stored = await run_in_threadpool(storage.store_bytes, data, photo.filename or "completion.jpg", "image/jpeg",

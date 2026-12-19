@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
 from .database import SessionLocal, init_db
-from .routers import auth, complaints, dashboard, org, public, tasks
+from .routers import auth, complaints, dashboard, geo_admin, org, public, tasks, users_admin
 from .routers.agents_sla_notifications import agents_router, notifications_router, sla_router
 from .services.sla import run_sla_check
 
@@ -65,7 +65,7 @@ async def unhandled_handler(_: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": "Internal server error. Please try again."})
 
 
-for r in (public.router, auth.router, complaints.router, tasks.router, dashboard.router, org.router,
+for r in (public.router, auth.router, complaints.router, tasks.router, dashboard.router, org.router, geo_admin.router, users_admin.router,
           agents_router, sla_router, notifications_router):
     app.include_router(r)
 

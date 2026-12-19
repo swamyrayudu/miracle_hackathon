@@ -3,8 +3,9 @@ export const CATEGORY_LABELS: Record<string, string> = {
   water: 'Water Supply',
   electricity: 'Electricity',
   sanitation: 'Sanitation',
+  drainage: 'Drainage',
   construction: 'Construction & Town Planning',
-  public_services: 'Public Services',
+  public_services: 'Other / Public Services',
   unclassified: 'Unclassified',
 }
 
@@ -64,12 +65,47 @@ export const PRIORITY_COLORS: Record<string, string> = {
   low: '#64748b',
 }
 
+/** One colour per department type: map pins, service areas and legends. */
+export const CATEGORY_COLORS: Record<string, string> = {
+  electricity: '#d97706',
+  water: '#0284c7',
+  sanitation: '#16a34a',
+  drainage: '#0d9488',
+  roads: '#7c3aed',
+  construction: '#db2777',
+  public_services: '#475569',
+}
+
+export const ROUTING_LABELS: Record<string, string> = {
+  office: 'Sent to office',
+  department: 'Sent to department',
+  manual_review: 'Needs manual routing',
+  admin: 'Routed by administrator',
+}
+
 export const CHART_COLORS = ['#2563eb', '#0891b2', '#7c3aed', '#16a34a', '#ea580c', '#db2777', '#64748b']
 
 export const ROLE_LABELS: Record<string, string> = {
   super_admin: 'State Administrator',
   jurisdiction_lead: 'Jurisdiction Lead',
   department_officer: 'Department Officer',
+  supervisor: 'Supervisor',
+  field_staff: 'Field Staff',
+}
+
+export const ROLE_HELP: Record<string, string> = {
+  super_admin: 'Everything, in every district. Manages locations, offices and user accounts.',
+  jurisdiction_lead: 'All complaints of their district or local body. Assigns work to departments and approves closure.',
+  department_officer: 'Complaints of their department (or office). Creates tasks and gives them to field staff.',
+  supervisor: 'Watches their department\'s (or office\'s) complaints, tasks and staff. Cannot change them.',
+  field_staff: 'Only the tasks given to them. Starts and completes them and uploads photos of the work.',
+}
+
+/** Where each role lands after signing in. */
+export function homePath(role: string | undefined) {
+  if (role === 'field_staff') return '/app/my-tasks'
+  if (role === 'department_officer' || role === 'supervisor') return '/app/department'
+  return '/app'
 }
 
 export function fmtDate(iso: string | null | undefined, withTime = true) {
